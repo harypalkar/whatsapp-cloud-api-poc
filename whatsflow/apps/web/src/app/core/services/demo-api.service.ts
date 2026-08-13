@@ -62,6 +62,24 @@ export class DemoApiService {
     return this.api.post<any>(`/v1/demo/scenarios/${id}/run`).pipe(map((r) => r.data));
   }
 
+  controlCenter() {
+    return this.api.get<any>('/v1/demo/control-center').pipe(map((r) => r.data));
+  }
+
+  sendPromo(mobile?: string) {
+    return this.api.post<any>('/v1/demo/whatsapp/send-promo', mobile ? { mobile } : {}).pipe(map((r) => r.data));
+  }
+
+  simulateReply(text = 'Interested', mobile?: string) {
+    const body: Record<string, string> = { text };
+    if (mobile) body['mobile'] = mobile;
+    return this.api.post<any>('/v1/demo/whatsapp/simulate-reply', body).pipe(map((r) => r.data));
+  }
+
+  customerTimeline(id: string) {
+    return this.api.get<any>(`/v1/customers/${id}/timeline`).pipe(map((r) => r.data));
+  }
+
   aiSuggest(text: string) {
     return this.api.post<any>('/v1/ai/suggest-reply', { text }).pipe(map((r) => r.data));
   }

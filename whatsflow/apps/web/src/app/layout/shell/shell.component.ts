@@ -15,6 +15,7 @@ import { DemoApiService } from '../../core/services/demo-api.service';
 export class ShellComponent implements OnInit {
   navPrimary = [
     { path: '/app/dashboard', label: 'Dashboard' },
+    { path: '/app/demo-control', label: 'Demo Control' },
     { path: '/app/inbox', label: 'Live Chat' },
     { path: '/app/customers', label: 'Customers' },
   ];

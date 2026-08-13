@@ -1,7 +1,9 @@
 package com.whatsflow.demo.service;
 
 import com.whatsflow.campaign.domain.Campaign;
+import com.whatsflow.campaign.domain.PromoCode;
 import com.whatsflow.campaign.repository.CampaignRepository;
+import com.whatsflow.campaign.repository.PromoCodeRepository;
 import com.whatsflow.common.crypto.AesGcmEncryptor;
 import com.whatsflow.company.domain.Company;
 import com.whatsflow.company.repository.CompanyRepository;
@@ -86,6 +88,7 @@ public class DemoSeedService implements ApplicationRunner {
     private final RoleRepository roles;
     private final CustomerRepository customers;
     private final CampaignRepository campaigns;
+    private final PromoCodeRepository promoCodes;
     private final ConversationRepository conversations;
     private final MessageRepository messages;
     private final FormRepository forms;
@@ -95,6 +98,7 @@ public class DemoSeedService implements ApplicationRunner {
 
     public DemoSeedService(DemoProperties demo, CompanyRepository companies, UserAccountRepository users,
                            RoleRepository roles, CustomerRepository customers, CampaignRepository campaigns,
+                           PromoCodeRepository promoCodes,
                            ConversationRepository conversations, MessageRepository messages, FormRepository forms,
                            WhatsAppAccountRepository whatsAppAccounts, PasswordEncoder encoder,
                            AesGcmEncryptor encryptor) {
@@ -104,6 +108,7 @@ public class DemoSeedService implements ApplicationRunner {
         this.roles = roles;
         this.customers = customers;
         this.campaigns = campaigns;
+        this.promoCodes = promoCodes;
         this.conversations = conversations;
         this.messages = messages;
         this.forms = forms;
@@ -126,11 +131,11 @@ public class DemoSeedService implements ApplicationRunner {
 
         Company company = new Company();
         company.setName(demo.getCompanyName());
-        company.setSlug("abc-hospital-demo");
+        company.setSlug(demo.getCompanyName().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-") + "-demo");
         company.setStatus("ACTIVE");
         company.setTimezone("Asia/Kolkata");
         company.setGstin("27AABCU9603R1ZM");
-        company.setAddressLine1("12 Wellness Avenue");
+        company.setAddressLine1("Altitude Labs HQ");
         company.setCity("Mumbai");
         company.setState("Maharashtra");
         company.setPincode("400001");
@@ -160,13 +165,42 @@ public class DemoSeedService implements ApplicationRunner {
         wa.setTenantId(tenantId);
         wa.setPhoneNumberId("1226308087231072");
         wa.setWabaId("1583394760167591");
-        wa.setBusinessId("demo-business-901");
+        wa.setBusinessId("altitude-business");
         wa.setDisplayPhone("+91 95126 18333");
-        wa.setVerifiedName("ABC Hospital");
+        wa.setVerifiedName(demo.getCompanyName());
         wa.setAccessTokenEnc(encryptor.encrypt("demo-access-token"));
         wa.setWebhookVerifyToken("whatsflow-demo-verify");
         wa.setStatus("CONNECTED");
         whatsAppAccounts.save(wa);
+
+        Customer primary = new Customer();
+        primary.setTenantId(tenantId);
+        primary.setName(demo.getPrimaryCustomerName());
+        primary.setEmail("harish@demo.whatsflow.ai");
+        primary.setMobileE164("+" + demo.getPrimaryCustomerPhone().replaceAll("\\D", ""));
+        primary.setOptedIn(true);
+        primary.setAttributesJson("{\"city\":\"Mumbai\",\"state\":\"Maharashtra\",\"tag\":\"PRIMARY_DEMO\",\"group\":\"Altitude\"}");
+        customers.save(primary);
+
+        Campaign welcome = new Campaign();
+        welcome.setTenantId(tenantId);
+        welcome.setName(demo.getCampaignName());
+        welcome.setStatus("DRAFT");
+        welcome.setTemplateName(demo.getTemplateName());
+        welcome.setLanguage("en");
+        welcome.setPromoCode(demo.getPromoCode());
+        welcome.setWhatsappAccountId(wa.getId());
+        campaigns.save(welcome);
+
+        PromoCode promo = new PromoCode();
+        promo.setTenantId(tenantId);
+        promo.setCampaignId(welcome.getId());
+        promo.setCode(demo.getPromoCode());
+        promo.setDescription("Altitude Labs welcome promo");
+        promo.setDiscountType("PERCENT");
+        promo.setDiscountValue(20.0);
+        promo.setStatus("ACTIVE");
+        promoCodes.save(promo);
 
         List<Customer> customerBatch = new ArrayList<>();
         Random rnd = new Random(42);
@@ -198,12 +232,12 @@ public class DemoSeedService implements ApplicationRunner {
         List<Customer> seededCustomers = customers.findByTenantIdAndDeletedFalse(
                 tenantId, org.springframework.data.domain.PageRequest.of(0, demo.getConversations())).getContent();
 
-        for (int i = 0; i < demo.getCampaigns(); i++) {
+        for (int i = 0; i < Math.max(0, demo.getCampaigns() - 1); i++) {
             Campaign camp = new Campaign();
             camp.setTenantId(tenantId);
             camp.setName(CAMPAIGN_NAMES[i % CAMPAIGN_NAMES.length] + (i >= CAMPAIGN_NAMES.length ? " #" + (i + 1) : ""));
             camp.setStatus(i % 5 == 0 ? "DRAFT" : (i % 5 == 1 ? "SCHEDULED" : "COMPLETED"));
-            camp.setTemplateName("altitude_welcome_promo");
+            camp.setTemplateName(demo.getTemplateName());
             camp.setLanguage("en");
             camp.setPromoCode("WF" + (100 + i));
             camp.setWhatsappAccountId(wa.getId());
@@ -240,7 +274,7 @@ public class DemoSeedService implements ApplicationRunner {
             outbound.setConversationId(conv.getId());
             outbound.setDirection("OUT");
             outbound.setType("text");
-            outbound.setBody("Thanks " + c.getName().split(" ")[0] + ", ABC Hospital team will assist you shortly.");
+            outbound.setBody("Thanks " + c.getName().split(" ")[0] + ", " + demo.getCompanyName() + " team will assist you shortly.");
             outbound.setDeliveryStatus(i % 2 == 0 ? "READ" : "DELIVERED");
             outbound.setWaMessageId("wamid.demo.out." + i);
             messages.save(outbound);

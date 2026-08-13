@@ -22,8 +22,8 @@ public class DotenvLoader implements EnvironmentPostProcessor {
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        Path envFile = Path.of(".env");
-        if (!Files.isRegularFile(envFile)) {
+        Path envFile = resolveEnvFile();
+        if (envFile == null) {
             return;
         }
 
@@ -37,7 +37,10 @@ public class DotenvLoader implements EnvironmentPostProcessor {
                 int idx = trimmed.indexOf('=');
                 String key = trimmed.substring(0, idx).trim();
                 String value = trimmed.substring(idx + 1).trim();
-                if (key.isEmpty()) {
+                if (value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                if (key.isEmpty() || value.isEmpty()) {
                     continue;
                 }
                 if (environment.getProperty(key) == null && System.getenv(key) == null) {
@@ -51,5 +54,19 @@ public class DotenvLoader implements EnvironmentPostProcessor {
         if (!values.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("dotenv", values));
         }
+    }
+
+    private Path resolveEnvFile() {
+        Path[] candidates = new Path[] {
+                Path.of(".env"),
+                Path.of(System.getProperty("user.dir", "."), ".env"),
+                Path.of(System.getProperty("user.dir", "."), "..", ".env").normalize()
+        };
+        for (Path candidate : candidates) {
+            if (Files.isRegularFile(candidate)) {
+                return candidate.toAbsolutePath().normalize();
+            }
+        }
+        return null;
     }
 }

@@ -30,6 +30,7 @@ export const routes: Routes = [
       { path: 'profile', loadComponent: () => import('./features/profile/profile.component').then(m => m.ProfileComponent) },
       { path: 'admin', loadComponent: () => import('./features/admin/admin.component').then(m => m.AdminComponent) },
       { path: 'ai', loadComponent: () => import('./features/ai/ai.component').then(m => m.AiComponent) },
+      { path: 'demo-control', loadComponent: () => import('./features/demo-control/demo-control.component').then(m => m.DemoControlComponent) },
     ]
   },
   { path: '**', redirectTo: '' },

@@ -1,0 +1,56 @@
+<section class="wf-page">
+  <header class="wf-page-header">
+    <div>
+      <p class="eyebrow">Demo Control Center</p>
+      <h1>Altitude Labs live story</h1>
+      <p class="lede">Business +91 95126 18333 → Customer +91 75064 26501 · Promo WELCOME20</p>
+    </div>
+    <span class="mode" *ngIf="data() as d" [class.real]="d.mode === 'REAL'">{{ d.mode }}</span>
+  </header>
+
+  <div class="wf-card" *ngIf="loading()"><div class="wf-skeleton wf-skeleton-block"></div></div>
+  <p class="err" *ngIf="error()">{{ error() }}</p>
+
+  <ng-container *ngIf="!loading() && data() as d">
+    <div class="grid">
+      <article class="wf-card">
+        <h2>{{ d.company }}</h2>
+        <p>Provider: {{ d.provider }} · Mode: {{ d.mode }}</p>
+        <p>Campaign: {{ d.campaignName }}</p>
+        <p>Promo: {{ d.promoCode }}</p>
+        <p>Primary customer: {{ d.primaryCustomer }}</p>
+        <p>Leads: {{ d.leads }} · Tasks: {{ d.tasks }}</p>
+      </article>
+
+      <article class="wf-card actions">
+        <h2>Actions</h2>
+        <button type="button" class="wf-btn wf-btn-primary" [disabled]="busy()" (click)="sendPromo()">
+          {{ busy() ? 'Working…' : 'SEND DEMO PROMO' }}
+        </button>
+        <button type="button" class="wf-btn" [disabled]="busy()" (click)="simulateReply()">
+          SIMULATE CUSTOMER REPLY (Interested)
+        </button>
+        <a class="wf-btn" routerLink="/app/customers">OPEN CRM</a>
+        <a class="wf-btn" routerLink="/app/inbox">OPEN CONVERSATION</a>
+        <a class="wf-btn" routerLink="/app/campaigns">VIEW CAMPAIGN</a>
+        <a class="wf-btn" routerLink="/app/analytics">VIEW ANALYTICS</a>
+        <a class="wf-btn" routerLink="/app/dashboard">DASHBOARD</a>
+      </article>
+    </div>
+
+    <article class="wf-card" *ngIf="last() as r">
+      <h2>Last result</h2>
+      <pre>{{ r | json }}</pre>
+    </article>
+
+    <article class="wf-card" *ngIf="d.timeline?.length">
+      <h2>Customer timeline</h2>
+      <ul class="timeline">
+        <li *ngFor="let t of d.timeline">
+          <strong>{{ t.eventType }}</strong>
+          <span>{{ t.eventDescription }}</span>
+        </li>
+      </ul>
+    </article>
+  </ng-container>
+</section>

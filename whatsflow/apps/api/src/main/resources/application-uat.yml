@@ -1,0 +1,25 @@
+# UAT — PostgreSQL
+spring:
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  h2:
+    console:
+      enabled: false
+
+whatsapp:
+  provider: ${WHATSFLOW_WHATSAPP_PROVIDER:meta}
+
+whatsflow:
+  demo:
+    enabled: false
+  jwt:
+    secret: ${WHATSFLOW_JWT_SECRET}
+  encryption:
+    aes-key: ${WHATSFLOW_AES_KEY}
