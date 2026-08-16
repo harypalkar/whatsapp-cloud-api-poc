@@ -27,14 +27,25 @@ server:
     context-path: /api
 
 whatsapp:
-  provider: ${WHATSFLOW_WHATSAPP_PROVIDER:mock}
-  access-token: ${WHATSAPP_TOKEN:}
+  provider: ${WHATSAPP_PROVIDER_MODE:${WHATSFLOW_WHATSAPP_PROVIDER:mock}}
+  access-token: ${WHATSAPP_ACCESS_TOKEN:${WHATSAPP_TOKEN:}}
   phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
   business-account-id: ${WHATSAPP_BUSINESS_ACCOUNT_ID:}
   verify-token: ${WHATSAPP_VERIFY_TOKEN:AltitudeLabs@2026}
   api-version: ${WHATSAPP_API_VERSION:v23.0}
 
 whatsflow:
+  whatsapp-test:
+    enabled: ${RELAYVO_WHATSAPP_TEST_ENABLED:false}
+  campaign:
+    schedule-delay-ms: 60000
+    worker-delay-ms: 10000
+    followup-delay-ms: 60000
+  demo:
+    enabled: ${DEMO_MODE:false}
+    customer1: ${DEMO_CUSTOMER_1:917506426501}
+    customer2: ${DEMO_CUSTOMER_2:917718986249}
+    customer3: ${DEMO_CUSTOMER_3:917718884343}
   jwt:
     secret: ${WHATSFLOW_JWT_SECRET:change-me-to-a-long-random-secret-key-32b-min}
     issuer: whatsflow
@@ -51,6 +62,11 @@ whatsflow:
   cors:
     allowed-origins:
       - http://localhost:4200
+      - http://localhost:4300
+      - http://127.0.0.1:4200
+      - http://127.0.0.1:4300
+      - http://192.168.0.109:4300
+      - http://192.168.0.109:4200
   ai:
     default-provider: openai
     fallback-provider: ollama

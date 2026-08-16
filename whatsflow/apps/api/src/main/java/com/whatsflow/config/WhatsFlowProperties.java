@@ -22,7 +22,12 @@ public class WhatsFlowProperties {
     @Getter
     @Setter
     public static class CorsProperties {
-        private String[] allowedOrigins = {"http://localhost:4200"};
+        private String[] allowedOrigins = {
+                "http://localhost:4200",
+                "http://localhost:4300",
+                "http://127.0.0.1:4200",
+                "http://127.0.0.1:4300"
+        };
         private String[] allowedMethods = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
         private String[] allowedHeaders = {"*"};
         private boolean allowCredentials = true;

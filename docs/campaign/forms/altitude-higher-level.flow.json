@@ -1,0 +1,123 @@
+{
+  "formVersion": "2.0",
+  "name": "Altitude Higher Level",
+  "entryNode": "ENTRY_001",
+  "nodes": [
+    {
+      "id": "ENTRY_001",
+      "type": "MESSAGE",
+      "body": "Welcome to Altitude Labs.\n\nWhat does operating at a higher level mean to you?\n\nReply with one of:\n• Strength\n• Energy\n• Focus\n• Overall Performance",
+      "nextNode": "ENTRY_WAIT"
+    },
+    {
+      "id": "ENTRY_WAIT",
+      "type": "WAIT_FOR_REPLY",
+      "body": "Waiting for your choice…",
+      "options": [
+        { "id": "opt_strength", "title": "Strength", "nextNode": "STRENGTH_001", "interest": "STRENGTH", "productInterest": "MOUNTAIN_FORGE" },
+        { "id": "opt_energy", "title": "Energy", "nextNode": "ENERGY_001", "interest": "ENERGY", "productInterest": "MOUNTAIN_BLOOD" },
+        { "id": "opt_focus", "title": "Focus", "nextNode": "FOCUS_001", "interest": "FOCUS", "productInterest": "BOARDROOM_BLACK" },
+        { "id": "opt_overall", "title": "Overall Performance", "nextNode": "OVERALL_001", "interest": "OVERALL", "productInterest": "ALTITUDE_COLLECTION" }
+      ]
+    },
+    {
+      "id": "STRENGTH_001",
+      "type": "BUTTON",
+      "body": "Mountain Forge is built for strength and stamina — forge your edge at altitude.\n\nWhat would you like next?",
+      "options": [
+        { "id": "sf_discover", "title": "Discover Forge", "nextNode": "STRENGTH_CTA" },
+        { "id": "sf_back", "title": "Main menu", "nextNode": "ENTRY_001" }
+      ]
+    },
+    {
+      "id": "STRENGTH_CTA",
+      "type": "CTA",
+      "body": "Explore Mountain Forge",
+      "url": "https://altitudelabs.example/mountain-forge",
+      "nextNode": "END_STRENGTH"
+    },
+    { "id": "END_STRENGTH", "type": "END", "body": "Thank you — train strong." },
+
+    {
+      "id": "ENERGY_001",
+      "type": "BUTTON",
+      "body": "Mountain Blood is crafted for sustained energy — keep climbing.\n\nWhat would you like next?",
+      "options": [
+        { "id": "eb_discover", "title": "Discover Blood", "nextNode": "ENERGY_CTA" },
+        { "id": "eb_back", "title": "Main menu", "nextNode": "ENTRY_001" }
+      ]
+    },
+    {
+      "id": "ENERGY_CTA",
+      "type": "CTA",
+      "body": "Explore Mountain Blood",
+      "url": "https://altitudelabs.example/mountain-blood",
+      "nextNode": "END_ENERGY"
+    },
+    { "id": "END_ENERGY", "type": "END", "body": "Thank you — stay energized." },
+
+    {
+      "id": "FOCUS_001",
+      "type": "BUTTON",
+      "body": "Boardroom Black sharpens focus for high-stakes days.\n\nCoffee or Chocolate?",
+      "options": [
+        { "id": "fc_coffee", "title": "Coffee", "nextNode": "FOCUS_RITUAL" },
+        { "id": "fc_choco", "title": "Chocolate", "nextNode": "FOCUS_RITUAL" },
+        { "id": "fc_compare", "title": "Compare Both", "nextNode": "FOCUS_COMPARE" }
+      ]
+    },
+    {
+      "id": "FOCUS_RITUAL",
+      "type": "BUTTON",
+      "body": "Boardroom Ritual — choose your ritual path.",
+      "options": [
+        { "id": "fr_coffee", "title": "Choose Coffee", "nextNode": "FOCUS_CTA_COFFEE" },
+        { "id": "fr_choco", "title": "Choose Chocolate", "nextNode": "FOCUS_CTA_CHOCO" },
+        { "id": "fr_compare", "title": "Compare Both", "nextNode": "FOCUS_COMPARE" }
+      ]
+    },
+    {
+      "id": "FOCUS_COMPARE",
+      "type": "BUTTON",
+      "body": "Coffee: clean focus for morning boards.\nChocolate: deep focus for late strategy.\n\nWhere next?",
+      "options": [
+        { "id": "cmp_coffee", "title": "Explore Coffee", "nextNode": "FOCUS_CTA_COFFEE" },
+        { "id": "cmp_choco", "title": "Explore Chocolate", "nextNode": "FOCUS_CTA_CHOCO" },
+        { "id": "cmp_visit", "title": "Visit Altitude", "nextNode": "FOCUS_CTA_VISIT" }
+      ]
+    },
+    {
+      "id": "FOCUS_CTA_COFFEE",
+      "type": "CTA",
+      "body": "Boardroom Black Coffee",
+      "url": "https://altitudelabs.example/boardroom-black-coffee",
+      "nextNode": "END_FOCUS"
+    },
+    {
+      "id": "FOCUS_CTA_CHOCO",
+      "type": "CTA",
+      "body": "Boardroom Black Chocolate",
+      "url": "https://altitudelabs.example/boardroom-black-chocolate",
+      "nextNode": "END_FOCUS"
+    },
+    {
+      "id": "FOCUS_CTA_VISIT",
+      "type": "CTA",
+      "body": "Visit Altitude Labs",
+      "url": "https://altitudelabs.example",
+      "nextNode": "END_FOCUS"
+    },
+    { "id": "END_FOCUS", "type": "END", "body": "Thank you — stay sharp." },
+
+    {
+      "id": "OVERALL_001",
+      "type": "BUTTON",
+      "body": "Altitude Labs Collection — pick a pillar of performance.",
+      "options": [
+        { "id": "ov_forge", "title": "Mountain Forge", "nextNode": "STRENGTH_001", "interest": "STRENGTH", "productInterest": "MOUNTAIN_FORGE" },
+        { "id": "ov_blood", "title": "Mountain Blood", "nextNode": "ENERGY_001", "interest": "ENERGY", "productInterest": "MOUNTAIN_BLOOD" },
+        { "id": "ov_board", "title": "Boardroom Black", "nextNode": "FOCUS_001", "interest": "FOCUS", "productInterest": "BOARDROOM_BLACK" }
+      ]
+    }
+  ]
+}

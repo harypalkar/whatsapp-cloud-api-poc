@@ -1,6 +1,7 @@
 import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { DemoApiService } from '../../core/services/demo-api.service';
+import { ApiService } from '../../core/services/api.service';
 import { unwrapPage, formatNum } from '../../core/utils/page.util';
 
 @Component({
@@ -13,9 +14,9 @@ import { unwrapPage, formatNum } from '../../core/utils/page.util';
 export class CampaignsComponent implements OnInit {
   loading = signal(true);
   campaigns = signal<any[]>([]);
-  catalogStats = signal<any>(null);
+  summary = signal<any>(null);
 
-  constructor(private demo: DemoApiService) {}
+  constructor(private demo: DemoApiService, private api: ApiService) {}
 
   ngOnInit() {
     this.demo.campaigns().subscribe({
@@ -25,31 +26,25 @@ export class CampaignsComponent implements OnInit {
       },
       error: () => this.loading.set(false),
     });
-    this.demo.module('reports').subscribe({
-      next: (r) => this.catalogStats.set(r?.campaignReport || null),
+    this.api.get<any>('/v1/campaigns/analytics/summary').subscribe({
+      next: (r) => this.summary.set(r.data),
+      error: () => this.summary.set(null),
     });
   }
 
   badgeClass(status: string): string {
     const s = (status || '').toUpperCase();
     if (s === 'COMPLETED' || s === 'RUNNING') return 'ok';
-    if (s === 'SCHEDULED' || s === 'DRAFT') return 'warn';
-    if (s === 'PAUSED' || s === 'CANCELLED') return 'danger';
+    if (s === 'SCHEDULED' || s === 'DRAFT' || s === 'APPROVED') return 'warn';
+    if (s === 'PAUSED' || s === 'CANCELLED' || s === 'FAILED') return 'danger';
     return 'neutral';
   }
 
   fmt = formatNum;
 
-  placeholderStats(i: number) {
-    const base = this.catalogStats();
-    if (!base) {
-      return { sent: 1200 + i * 340, delivered: 1100 + i * 300, read: 700 + i * 180 };
-    }
-    const factor = 1 / Math.max(this.campaigns().length, 1);
-    return {
-      sent: Math.round((base.sent || 0) * factor * (0.7 + (i % 5) * 0.08)),
-      delivered: Math.round((base.delivered || 0) * factor * (0.7 + (i % 5) * 0.08)),
-      read: Math.round((base.read || 0) * factor * (0.7 + (i % 5) * 0.08)),
-    };
+  fmtDate(value?: string | null): string {
+    if (!value) return '—';
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
   }
 }

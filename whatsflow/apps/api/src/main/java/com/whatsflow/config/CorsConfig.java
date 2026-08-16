@@ -6,6 +6,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -16,11 +17,23 @@ public class CorsConfig {
     CorsConfigurationSource corsConfigurationSource(WhatsFlowProperties properties) {
         CorsConfiguration config = new CorsConfiguration();
         String[] origins = properties.getCors().getAllowedOrigins();
-        if (origins == null || origins.length == 0) {
-            config.setAllowedOriginPatterns(List.of("http://localhost:*", "http://127.0.0.1:*"));
-        } else {
-            config.setAllowedOrigins(Arrays.asList(origins));
+
+        // Local multi-port demos (4200 Relayvo UI, 4300 Demo Console, LAN IPs)
+        List<String> patterns = new ArrayList<>(List.of(
+                "http://localhost:*",
+                "http://127.0.0.1:*",
+                "http://192.168.*.*:*"
+        ));
+        config.setAllowedOriginPatterns(patterns);
+
+        if (origins != null) {
+            for (String o : origins) {
+                if (o != null && !o.isBlank() && !o.contains("*")) {
+                    config.addAllowedOriginPattern(o.trim());
+                }
+            }
         }
+
         config.setAllowedMethods(Arrays.asList(
                 properties.getCors().getAllowedMethods() != null
                         ? properties.getCors().getAllowedMethods()

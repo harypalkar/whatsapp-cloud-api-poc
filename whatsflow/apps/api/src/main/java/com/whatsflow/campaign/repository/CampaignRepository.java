@@ -13,4 +13,5 @@ public interface CampaignRepository extends JpaRepository<Campaign, UUID> {
     Page<Campaign> findByTenantIdAndDeletedFalse(UUID tenantId, Pageable pageable);
     Optional<Campaign> findByIdAndTenantIdAndDeletedFalse(UUID id, UUID tenantId);
     List<Campaign> findByStatusAndDeletedFalse(String status);
+    List<Campaign> findByTenantIdAndStatusAndDeletedFalse(UUID tenantId, String status);
 }

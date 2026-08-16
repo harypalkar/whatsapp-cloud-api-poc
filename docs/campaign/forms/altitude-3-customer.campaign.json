@@ -1,0 +1,44 @@
+{
+  "formVersion": "1.0",
+  "campaign": {
+    "name": "Altitude Welcome Promo - 3 Customers",
+    "description": "JSON campaign form for Harish, Amit, Bharat in one go",
+    "objective": "LEAD_GENERATION",
+    "channel": "WHATSAPP",
+    "templateName": "altitude_welcome_promo",
+    "language": "en",
+    "promoCode": "WELCOME20",
+    "scheduleType": "IMMEDIATE",
+    "approvalRequired": false,
+    "templateBodyParameters": ["{{name}}", "WELCOME20"],
+    "tracking": {
+      "source": "json-form",
+      "senderDisplay": "+91 9512618333"
+    }
+  },
+  "recipients": [
+    {
+      "name": "Harish",
+      "mobile": "917506426501",
+      "email": "harish@demo.whatsflow.ai",
+      "attributes": { "role": "YES_JOURNEY", "city": "Mumbai" }
+    },
+    {
+      "name": "Amit",
+      "mobile": "917718986249",
+      "attributes": { "role": "INFO_JOURNEY" }
+    },
+    {
+      "name": "Bharat",
+      "mobile": "917718884343",
+      "attributes": { "role": "NO_JOURNEY" }
+    }
+  ],
+  "launch": {
+    "autoLaunch": false,
+    "excludeOptOut": true,
+    "excludeBlacklist": true,
+    "idempotencyKey": "altitude-3-form-v1",
+    "sync": false
+  }
+}

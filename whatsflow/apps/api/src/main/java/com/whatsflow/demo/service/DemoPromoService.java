@@ -20,6 +20,7 @@ import com.whatsflow.message.domain.MessageStatusHistory;
 import com.whatsflow.message.repository.MessageRepository;
 import com.whatsflow.message.repository.MessageStatusHistoryRepository;
 import com.whatsflow.tenant.TenantContext;
+import com.whatsflow.whatsapp.service.WhatsAppSendReadinessService;
 import com.whatsflow.whatsapp.spi.WhatsAppProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,12 +47,14 @@ public class DemoPromoService {
     private final MessageRepository messages;
     private final MessageStatusHistoryRepository statusHistory;
     private final CustomerTimelineService timeline;
+    private final WhatsAppSendReadinessService sendReadiness;
 
     public DemoPromoService(DemoProperties demo, WhatsAppProperties whatsApp, WhatsAppProvider provider,
                             CustomerRepository customers, CampaignRepository campaigns,
                             CampaignRecipientRepository recipients, PromoCodeRepository promoCodes,
                             ConversationRepository conversations, MessageRepository messages,
-                            MessageStatusHistoryRepository statusHistory, CustomerTimelineService timeline) {
+                            MessageStatusHistoryRepository statusHistory, CustomerTimelineService timeline,
+                            WhatsAppSendReadinessService sendReadiness) {
         this.demo = demo;
         this.whatsApp = whatsApp;
         this.provider = provider;
@@ -63,10 +66,17 @@ public class DemoPromoService {
         this.messages = messages;
         this.statusHistory = statusHistory;
         this.timeline = timeline;
+        this.sendReadiness = sendReadiness;
     }
 
     @Transactional
     public Map<String, Object> sendPromo(String mobileOverride) {
+        return sendPromo(mobileOverride, false);
+    }
+
+    @Transactional
+    public Map<String, Object> sendPromo(String mobileOverride, boolean confirmReal) {
+        sendReadiness.assertCanDeliverToPhone(confirmReal);
         UUID tenantId = TenantContext.requireTenantId();
         String mobile = normalize(mobileOverride != null ? mobileOverride : demo.getPrimaryCustomerPhone());
         String providerMode = whatsApp.getProvider() == null ? "mock" : whatsApp.getProvider();
@@ -154,9 +164,11 @@ public class DemoPromoService {
         campaigns.save(campaign);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("status", "SENT");
+        boolean realMeta = "meta".equalsIgnoreCase(providerMode);
+        out.put("status", realMeta ? "SENT" : "MOCK_ONLY");
+        out.put("deliveredToPhone", realMeta);
         out.put("mode", providerMode.toUpperCase(Locale.ROOT));
-        out.put("simulatedDelivery", !"meta".equalsIgnoreCase(providerMode));
+        out.put("simulatedDelivery", !realMeta);
         out.put("company", demo.getCompanyName());
         out.put("campaign", campaign.getName());
         out.put("promoCode", demo.getPromoCode());
@@ -166,9 +178,9 @@ public class DemoPromoService {
         out.put("conversationId", conv.getId());
         out.put("messageId", msg.getId());
         out.put("metaMessageId", wamid);
-        out.put("hint", "meta".equalsIgnoreCase(providerMode)
-                ? "DELIVERED/READ will update only via Meta webhook."
-                : "Mock mode — use Demo Control Center to simulate reply/status if needed.");
+        out.put("hint", realMeta
+                ? "Check Harish phone for template. DELIVERED/READ updates via Meta webhook."
+                : "MOCK mode — nothing sent to the phone. Restart API with WHATSFLOW_WHATSAPP_PROVIDER=meta and tokens, then confirmReal=true.");
         return out;
     }
 

@@ -1,0 +1,51 @@
+# Isolated H2 for campaign CAM-* automated suite
+spring:
+  datasource:
+    url: jdbc:h2:mem:whatsflow_cam_tests;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+  flyway:
+    enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+  h2:
+    console:
+      enabled: false
+
+whatsapp:
+  provider: mock
+  phone-number-id: "1226308087231072"
+  access-token: "test-mock-token"
+  verify-token: "test-verify"
+  api-version: v23.0
+
+whatsflow:
+  jwt:
+    secret: test-secret-key-must-be-at-least-32-bytes-long
+    issuer: whatsflow-test
+    access-token-ttl: 1h
+    refresh-token-ttl: 1d
+  encryption:
+    aes-key: MDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUY=
+  ai:
+    default-provider: mock
+    fallback-provider: mock
+  demo:
+    enabled: false
+  cors:
+    allowed-origins:
+      - http://localhost:4200
+
+logging:
+  level:
+    com.whatsflow: WARN
+    root: WARN

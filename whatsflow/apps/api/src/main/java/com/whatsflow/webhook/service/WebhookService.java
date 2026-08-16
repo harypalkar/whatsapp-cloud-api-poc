@@ -2,8 +2,8 @@ package com.whatsflow.webhook.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.whatsflow.campaign.domain.CampaignRecipient;
 import com.whatsflow.campaign.repository.CampaignRecipientRepository;
+import com.whatsflow.campaign.service.CampaignFlowEngine;
 import com.whatsflow.config.WhatsAppProperties;
 import com.whatsflow.conversation.domain.Conversation;
 import com.whatsflow.conversation.repository.ConversationRepository;
@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -51,6 +52,7 @@ public class WebhookService {
     private final CustomerTimelineService timeline;
     private final WhatsAppAccountRepository accounts;
     private final UserAccountRepository users;
+    private final CampaignFlowEngine flowEngine;
     private final ObjectMapper mapper;
 
     public WebhookService(WhatsAppProperties props, DemoProperties demo, WebhookEventRepository events,
@@ -59,6 +61,7 @@ public class WebhookService {
                           CampaignRecipientRepository recipients, LeadRepository leads,
                           FollowUpTaskRepository tasks, CustomerTimelineService timeline,
                           WhatsAppAccountRepository accounts, UserAccountRepository users,
+                          CampaignFlowEngine flowEngine,
                           ObjectMapper mapper) {
         this.props = props;
         this.demo = demo;
@@ -73,6 +76,7 @@ public class WebhookService {
         this.timeline = timeline;
         this.accounts = accounts;
         this.users = users;
+        this.flowEngine = flowEngine;
         this.mapper = mapper;
     }
 
@@ -163,7 +167,10 @@ public class WebhookService {
             if ("READ".equals(normalized)) m.setReadAt(now);
             if ("FAILED".equals(normalized)) {
                 m.setFailedAt(now);
-                if (st.has("errors")) m.setMetaErrorsJson(st.get("errors").toString());
+                if (st.has("errors")) {
+                    String err = st.get("errors").toString();
+                    m.setMetaErrorsJson(err.length() > 4000 ? err.substring(0, 4000) : err);
+                }
             }
             messages.save(m);
 
@@ -237,7 +244,9 @@ public class WebhookService {
         messages.save(inbound);
 
         conv.setLastMessagePreview(body.length() > 200 ? body.substring(0, 200) : body);
-        conv.setLastCustomerMessageAt(Instant.now());
+        Instant now = Instant.now();
+        conv.setLastCustomerMessageAt(now);
+        conv.setWindowExpiresAt(now.plus(24, ChronoUnit.HOURS));
         conv.setUnreadCount(conv.getUnreadCount() + 1);
         conv.setStatus("OPEN");
         conversations.save(conv);
@@ -254,7 +263,18 @@ public class WebhookService {
                     messages.save(inbound);
                 });
 
-        if (body.toLowerCase(Locale.ROOT).contains("interested")) {
+        // Interactive campaign flow takes priority over keyword promo automation
+        boolean flowHandled = flowEngine.handleInboundReply(tenantId, customer, body, wamid, inbound.getId());
+        if (flowHandled) {
+            return;
+        }
+
+        String normalized = body.toLowerCase(Locale.ROOT).trim();
+        if (normalized.contains("interested")
+                || normalized.equals("yes")
+                || normalized.startsWith("yes ")
+                || normalized.equals("y")
+                || normalized.contains("i am interested")) {
             applyInterestedAutomation(tenantId, customer, conv);
         }
     }

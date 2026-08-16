@@ -42,6 +42,10 @@ whatsapp:
   api-version: ${WHATSAPP_API_VERSION:v23.0}
 
 whatsflow:
+  campaign:
+    auto-send-enabled: false
+  whatsapp-test:
+    enabled: ${RELAYVO_WHATSAPP_TEST_ENABLED:true}
   jwt:
     secret: local-dev-secret-key-must-be-32-bytes-min
   encryption:
@@ -51,17 +55,20 @@ whatsflow:
     default-provider: mock
     fallback-provider: mock
   demo:
-    enabled: true
+    enabled: ${DEMO_MODE:true}
     email: demo@whatsflow.ai
     password: Demo@123
     full-name: Demo Agent
     company-name: Altitude Labs
     primary-customer-phone: "917506426501"
     primary-customer-name: Harish
+    customer1: ${DEMO_CUSTOMER_1:917506426501}
+    customer2: ${DEMO_CUSTOMER_2:917718986249}
+    customer3: ${DEMO_CUSTOMER_3:917718884343}
     promo-code: WELCOME20
     campaign-name: Altitude Welcome Promo
     template-name: ${WHATSAPP_TEMPLATE_NAME:altitude_welcome_promo}
-    customers: 500
-    campaigns: 20
-    conversations: 150
-    forms: 10
+    customers: 3
+    campaigns: 1
+    conversations: 3
+    forms: 1

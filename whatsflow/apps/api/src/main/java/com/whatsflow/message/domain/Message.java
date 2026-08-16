@@ -20,7 +20,7 @@ public class Message extends TenantEntity {
     @Column(name = "template_name") private String templateName;
     @Column(name = "wa_message_id") private String waMessageId;
     @Column(name = "delivery_status") private String deliveryStatus;
-    @Column(name = "meta_errors_json") private String metaErrorsJson;
+    @Column(name = "meta_errors_json", columnDefinition = "TEXT") private String metaErrorsJson;
     @Column(name = "media_url") private String mediaUrl;
     @Column(name = "sent_at") private java.time.Instant sentAt;
     @Column(name = "delivered_at") private java.time.Instant deliveredAt;

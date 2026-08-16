@@ -1,0 +1,293 @@
+{
+  "info": {
+    "name": "RELAYVO Campaign Flow",
+    "description": "WhatsFlow / RELAYVO campaign flow APIs (validate, publish, start, webhook, analytics).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080/api" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.accessToken) {",
+                  "  pm.environment.set('token', body.data.accessToken);",
+                  "  if (body.data.tenantId) pm.environment.set('tenantId', body.data.tenantId);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"demo@whatsflow.ai\",\n  \"password\": \"Demo@123\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Campaigns",
+      "item": [
+        {
+          "name": "Create Campaign",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.id) pm.environment.set('campaignId', body.data.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Tenant-Id", "value": "{{tenantId}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Altitude Higher Level\",\n  \"templateName\": \"altitude_welcome_promo\",\n  \"languageCode\": \"en\",\n  \"promoCode\": \"WELCOME20\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/campaigns"
+          }
+        },
+        {
+          "name": "Get Campaign",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}"
+          }
+        },
+        {
+          "name": "Import from Form",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Tenant-Id", "value": "{{tenantId}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "/* paste docs/campaign/forms/altitude-higher-level.campaign.json */"
+            },
+            "url": "{{baseUrl}}/v1/campaigns/from-form"
+          }
+        },
+        {
+          "name": "Save Flow JSON",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Tenant-Id", "value": "{{tenantId}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "/* paste docs/campaign/forms/altitude-higher-level.flow.json */"
+            },
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow"
+          }
+        },
+        {
+          "name": "Get Flow",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow"
+          }
+        },
+        {
+          "name": "Validate Flow",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow/validate"
+          }
+        },
+        {
+          "name": "Publish Flow",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow/publish"
+          }
+        },
+        {
+          "name": "Start Flow (TEST)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Tenant-Id", "value": "{{tenantId}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerIds\": [\"{{customerId}}\", \"{{customerId2}}\", \"{{customerId3}}\"],\n  \"idempotencyKey\": \"postman-test-1\",\n  \"confirmReal\": true\n}"
+            },
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow/start"
+          }
+        },
+        {
+          "name": "Pause Campaign",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/pause"
+          }
+        },
+        {
+          "name": "Resume Campaign",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/resume"
+          }
+        },
+        {
+          "name": "Cancel Campaign",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/cancel"
+          }
+        },
+        {
+          "name": "Get Flow States",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow/states"
+          }
+        },
+        {
+          "name": "Get Flow Analytics",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow/analytics"
+          }
+        },
+        {
+          "name": "Simulate Reply",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Tenant-Id", "value": "{{tenantId}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"text\": \"Strength\"\n}"
+            },
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/flow/simulate-reply"
+          }
+        },
+        {
+          "name": "Get Events",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/events"
+          }
+        },
+        {
+          "name": "Get Analytics",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/analytics"
+          }
+        },
+        {
+          "name": "Get Timeline",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/campaigns/{{campaignId}}/timeline"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customers",
+      "item": [
+        {
+          "name": "List Customers",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/customers?page=0&size=20"
+          }
+        },
+        {
+          "name": "Customer Timeline",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Tenant-Id", "value": "{{tenantId}}" }],
+            "url": "{{baseUrl}}/v1/customers/{{customerId}}/timeline"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "Webhook Verify (Meta)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token={{verifyToken}}&hub.challenge=CHALLENGE_OK",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "whatsapp"],
+              "query": [
+                { "key": "hub.mode", "value": "subscribe" },
+                { "key": "hub.verify_token", "value": "{{verifyToken}}" },
+                { "key": "hub.challenge", "value": "CHALLENGE_OK" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Webhook Receive (sample text)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": []\n}"
+            },
+            "url": "{{baseUrl}}/v1/webhooks/whatsapp"
+          }
+        }
+      ]
+    }
+  ]
+}

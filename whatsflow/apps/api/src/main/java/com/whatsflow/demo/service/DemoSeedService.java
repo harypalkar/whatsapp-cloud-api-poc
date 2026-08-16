@@ -4,6 +4,7 @@ import com.whatsflow.campaign.domain.Campaign;
 import com.whatsflow.campaign.domain.PromoCode;
 import com.whatsflow.campaign.repository.CampaignRepository;
 import com.whatsflow.campaign.repository.PromoCodeRepository;
+import com.whatsflow.config.WhatsAppProperties;
 import com.whatsflow.common.crypto.AesGcmEncryptor;
 import com.whatsflow.company.domain.Company;
 import com.whatsflow.company.repository.CompanyRepository;
@@ -27,60 +28,30 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 
+/**
+ * Seeds a lean Altitude Labs workspace with only real test mobiles (Harish / Amit / Bharat).
+ * On every boot, prunes previously seeded dummy customers/campaigns.
+ */
 @Component
 @Order(100)
 public class DemoSeedService implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DemoSeedService.class);
-
-    private static final String[] FIRST = {
-            "Aarav", "Vihaan", "Aditya", "Arjun", "Reyansh", "Sai", "Krishna", "Ishaan", "Kabir", "Atharv",
-            "Ananya", "Aadhya", "Diya", "Myra", "Anika", "Sara", "Ira", "Pari", "Riya", "Navya",
-            "Rohan", "Karan", "Nikhil", "Rahul", "Amit", "Priya", "Neha", "Pooja", "Sneha", "Kavya"
-    };
-    private static final String[] LAST = {
-            "Sharma", "Patel", "Singh", "Kumar", "Gupta", "Reddy", "Nair", "Iyer", "Joshi", "Mehta",
-            "Shah", "Desai", "Chopra", "Malhotra", "Banerjee", "Chatterjee", "Pillai", "Kulkarni", "Verma", "Rao"
-    };
-    private static final String[] CITIES = {
-            "Mumbai", "Pune", "Bengaluru", "Hyderabad", "Chennai", "Delhi", "Ahmedabad", "Jaipur", "Kochi", "Indore"
-    };
-    private static final String[] STATES = {
-            "Maharashtra", "Maharashtra", "Karnataka", "Telangana", "Tamil Nadu", "Delhi", "Gujarat", "Rajasthan", "Kerala", "Madhya Pradesh"
-    };
-    private static final String[] TAGS = {
-            "VIP", "OPD", "IPD", "Insurance", "Follow-up", "New Lead", "Corporate", "Pediatric", "Dental", "Cardiology"
-    };
-    private static final String[] CAMPAIGN_NAMES = {
-            "Health Camp", "Admission Open", "Festival Sale", "Property Expo", "Restaurant Offer",
-            "Insurance Renewal", "School Open Day", "Dental Checkup Week", "Travel Flash Deal", "Finance EMI Offer",
-            "Wellness Sunday", "Blood Donation Drive", "Ayurveda Package", "Eye Camp", "Maternity Package",
-            "Diwali Greetings", "New Year Health Plan", "Diabetes Awareness", "Vaccination Reminder", "Corporate Wellness"
-    };
-    private static final String[] FORM_NAMES = {
-            "Lead Form", "Admission Form", "Complaint Form", "Registration Form", "Feedback Form",
-            "Contact Form", "Appointment Request", "Insurance Claim Prefill", "OPD Feedback", "Corporate Enquiry"
-    };
-    private static final String[] CHAT_SNIPPETS = {
-            "Namaste, I need an appointment tomorrow.",
-            "Can you share the health camp schedule?",
-            "Please send the admission brochure PDF.",
-            "Is this coupon still valid?",
-            "Thank you, doctor. Reminder received.",
-            "I want to renew my insurance policy.",
-            "Property visit for Sunday 11 AM?",
-            "Table booking for 4 people tonight.",
-            "School admission form link please.",
-            "My report is ready - please confirm."
-    };
 
     private final DemoProperties demo;
     private final CompanyRepository companies;
@@ -95,13 +66,14 @@ public class DemoSeedService implements ApplicationRunner {
     private final WhatsAppAccountRepository whatsAppAccounts;
     private final PasswordEncoder encoder;
     private final AesGcmEncryptor encryptor;
+    private final WhatsAppProperties whatsAppProps;
 
     public DemoSeedService(DemoProperties demo, CompanyRepository companies, UserAccountRepository users,
                            RoleRepository roles, CustomerRepository customers, CampaignRepository campaigns,
                            PromoCodeRepository promoCodes,
                            ConversationRepository conversations, MessageRepository messages, FormRepository forms,
                            WhatsAppAccountRepository whatsAppAccounts, PasswordEncoder encoder,
-                           AesGcmEncryptor encryptor) {
+                           AesGcmEncryptor encryptor, WhatsAppProperties whatsAppProps) {
         this.demo = demo;
         this.companies = companies;
         this.users = users;
@@ -115,6 +87,7 @@ public class DemoSeedService implements ApplicationRunner {
         this.whatsAppAccounts = whatsAppAccounts;
         this.encoder = encoder;
         this.encryptor = encryptor;
+        this.whatsAppProps = whatsAppProps;
     }
 
     @Override
@@ -123,12 +96,93 @@ public class DemoSeedService implements ApplicationRunner {
         if (!demo.isEnabled()) {
             return;
         }
-        if (users.findByEmailIgnoreCaseAndDeletedFalse(demo.getEmail()).isPresent()) {
-            log.info("Demo workspace already seeded for {}", demo.getEmail());
+        var existing = users.findByEmailIgnoreCaseAndDeletedFalse(demo.getEmail());
+        if (existing.isPresent()) {
+            UUID tenantId = existing.get().getTenantId();
+            log.info("Demo workspace already seeded for {} — pruning to real audience only", demo.getEmail());
+            pruneToRealAudience(tenantId);
+            ensureRealCustomers(tenantId);
             return;
         }
-        log.info("Seeding WhatsFlow demo workspace: {} / {}", demo.getCompanyName(), demo.getEmail());
+        log.info("Seeding WhatsFlow demo workspace (real audience only): {} / {}", demo.getCompanyName(), demo.getEmail());
+        seedFresh();
+    }
 
+    private Set<String> allowedMobiles() {
+        Set<String> allowed = new LinkedHashSet<>();
+        allowed.add(demo.resolveCustomer1());
+        if (demo.resolveCustomer2() != null) {
+            allowed.add(demo.resolveCustomer2());
+        }
+        if (demo.resolveCustomer3() != null) {
+            allowed.add(demo.resolveCustomer3());
+        }
+        return allowed;
+    }
+
+    private void pruneToRealAudience(UUID tenantId) {
+        Set<String> allowed = allowedMobiles();
+        List<Customer> all = customers.findByTenantIdAndDeletedFalse(tenantId, PageRequest.of(0, 5000)).getContent();
+        int removed = 0;
+        for (Customer c : all) {
+            String digits = c.getMobileE164() == null ? "" : c.getMobileE164().replaceAll("\\D", "");
+            if (!allowed.contains(digits)) {
+                c.setDeleted(true);
+                customers.save(c);
+                removed++;
+            }
+        }
+        List<Campaign> camps = campaigns.findByTenantIdAndDeletedFalse(tenantId, PageRequest.of(0, 500)).getContent();
+        int campRemoved = 0;
+        for (Campaign camp : camps) {
+            String n = camp.getName() == null ? "" : camp.getName().toLowerCase(Locale.ROOT);
+            boolean keep = n.contains("altitude") || n.contains("higher level") || n.contains("harish")
+                    || n.contains("welcome promo");
+            if (!keep) {
+                camp.setDeleted(true);
+                campaigns.save(camp);
+                campRemoved++;
+            }
+        }
+        log.info("Pruned dummy audience: customersRemoved={}, campaignsRemoved={}, keptMobiles={}",
+                removed, campRemoved, allowed);
+    }
+
+    private void ensureRealCustomers(UUID tenantId) {
+        upsertReal(tenantId, demo.resolveCustomer1(), "Harish", "harish@demo.whatsflow.ai");
+        if (demo.resolveCustomer2() != null) {
+            upsertReal(tenantId, demo.resolveCustomer2(), "Amit", "amit@demo.whatsflow.ai");
+        }
+        if (demo.resolveCustomer3() != null) {
+            upsertReal(tenantId, demo.resolveCustomer3(), "Bharat", "bharat@demo.whatsflow.ai");
+        }
+    }
+
+    private Customer upsertReal(UUID tenantId, String digits, String name, String email) {
+        String e164 = digits.startsWith("+") ? digits : "+" + digits;
+        return customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, e164)
+                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, digits))
+                .map(c -> {
+                    if (c.getName() == null || c.getName().isBlank()) {
+                        c.setName(name);
+                        customers.save(c);
+                    }
+                    return c;
+                })
+                .orElseGet(() -> {
+                    Customer c = new Customer();
+                    c.setTenantId(tenantId);
+                    c.setName(name);
+                    c.setEmail(email);
+                    c.setMobileE164(e164);
+                    c.setOptedIn(true);
+                    c.setBlacklisted(false);
+                    c.setAttributesJson("{\"tag\":\"REAL\",\"group\":\"Altitude\"}");
+                    return customers.save(c);
+                });
+    }
+
+    private void seedFresh() {
         Company company = new Company();
         company.setName(demo.getCompanyName());
         company.setSlug(demo.getCompanyName().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-") + "-demo");
@@ -163,8 +217,10 @@ public class DemoSeedService implements ApplicationRunner {
 
         WhatsAppAccount wa = new WhatsAppAccount();
         wa.setTenantId(tenantId);
-        wa.setPhoneNumberId("1226308087231072");
-        wa.setWabaId("1583394760167591");
+        wa.setPhoneNumberId(StringUtils.hasText(whatsAppProps.getPhoneNumberId())
+                ? whatsAppProps.getPhoneNumberId() : "1226308087231072");
+        wa.setWabaId(StringUtils.hasText(whatsAppProps.getBusinessAccountId())
+                ? whatsAppProps.getBusinessAccountId() : "1583394760167591");
         wa.setBusinessId("altitude-business");
         wa.setDisplayPhone("+91 95126 18333");
         wa.setVerifiedName(demo.getCompanyName());
@@ -173,14 +229,14 @@ public class DemoSeedService implements ApplicationRunner {
         wa.setStatus("CONNECTED");
         whatsAppAccounts.save(wa);
 
-        Customer primary = new Customer();
-        primary.setTenantId(tenantId);
-        primary.setName(demo.getPrimaryCustomerName());
-        primary.setEmail("harish@demo.whatsflow.ai");
-        primary.setMobileE164("+" + demo.getPrimaryCustomerPhone().replaceAll("\\D", ""));
-        primary.setOptedIn(true);
-        primary.setAttributesJson("{\"city\":\"Mumbai\",\"state\":\"Maharashtra\",\"tag\":\"PRIMARY_DEMO\",\"group\":\"Altitude\"}");
-        customers.save(primary);
+        List<Customer> real = new ArrayList<>();
+        real.add(upsertReal(tenantId, demo.resolveCustomer1(), "Harish", "harish@demo.whatsflow.ai"));
+        if (demo.resolveCustomer2() != null) {
+            real.add(upsertReal(tenantId, demo.resolveCustomer2(), "Amit", "amit@demo.whatsflow.ai"));
+        }
+        if (demo.resolveCustomer3() != null) {
+            real.add(upsertReal(tenantId, demo.resolveCustomer3(), "Bharat", "bharat@demo.whatsflow.ai"));
+        }
 
         Campaign welcome = new Campaign();
         welcome.setTenantId(tenantId);
@@ -190,6 +246,7 @@ public class DemoSeedService implements ApplicationRunner {
         welcome.setLanguage("en");
         welcome.setPromoCode(demo.getPromoCode());
         welcome.setWhatsappAccountId(wa.getId());
+        welcome.setDescription("Altitude Labs real-audience campaign");
         campaigns.save(welcome);
 
         PromoCode promo = new PromoCode();
@@ -202,96 +259,41 @@ public class DemoSeedService implements ApplicationRunner {
         promo.setStatus("ACTIVE");
         promoCodes.save(promo);
 
-        List<Customer> customerBatch = new ArrayList<>();
-        Random rnd = new Random(42);
-        for (int i = 1; i <= demo.getCustomers(); i++) {
-            Customer c = new Customer();
-            c.setTenantId(tenantId);
-            String first = FIRST[rnd.nextInt(FIRST.length)];
-            String last = LAST[rnd.nextInt(LAST.length)];
-            c.setName(first + " " + last);
-            c.setEmail((first + "." + last + i + "@demo.whatsflow.ai").toLowerCase(Locale.ROOT));
-            c.setMobileE164("+9198" + String.format("%08d", 10000000 + i));
-            c.setOptedIn(i % 17 != 0);
-            c.setBlacklisted(i % 97 == 0);
-            int cityIdx = rnd.nextInt(CITIES.length);
-            String tag = TAGS[rnd.nextInt(TAGS.length)];
-            c.setAttributesJson("{\"city\":\"" + CITIES[cityIdx] + "\",\"state\":\"" + STATES[cityIdx]
-                    + "\",\"tag\":\"" + tag + "\",\"group\":\"" + (i % 2 == 0 ? "Patients" : "Leads")
-                    + "\",\"purchases\":" + (1 + rnd.nextInt(6)) + "}");
-            customerBatch.add(c);
-            if (customerBatch.size() == 50) {
-                customers.saveAll(customerBatch);
-                customerBatch.clear();
-            }
-        }
-        if (!customerBatch.isEmpty()) {
-            customers.saveAll(customerBatch);
-        }
-
-        List<Customer> seededCustomers = customers.findByTenantIdAndDeletedFalse(
-                tenantId, org.springframework.data.domain.PageRequest.of(0, demo.getConversations())).getContent();
-
-        for (int i = 0; i < Math.max(0, demo.getCampaigns() - 1); i++) {
-            Campaign camp = new Campaign();
-            camp.setTenantId(tenantId);
-            camp.setName(CAMPAIGN_NAMES[i % CAMPAIGN_NAMES.length] + (i >= CAMPAIGN_NAMES.length ? " #" + (i + 1) : ""));
-            camp.setStatus(i % 5 == 0 ? "DRAFT" : (i % 5 == 1 ? "SCHEDULED" : "COMPLETED"));
-            camp.setTemplateName(demo.getTemplateName());
-            camp.setLanguage("en");
-            camp.setPromoCode("WF" + (100 + i));
-            camp.setWhatsappAccountId(wa.getId());
-            camp.setScheduledAt(Instant.now().plus(i, ChronoUnit.DAYS));
-            campaigns.save(camp);
-        }
-
-        for (int i = 0; i < Math.min(demo.getConversations(), seededCustomers.size()); i++) {
-            Customer c = seededCustomers.get(i);
+        for (int i = 0; i < real.size(); i++) {
+            Customer c = real.get(i);
             Conversation conv = new Conversation();
             conv.setTenantId(tenantId);
             conv.setCustomerId(c.getId());
             conv.setAssignedUserId(user.getId());
-            conv.setStatus(i % 4 == 0 ? "CLOSED" : "OPEN");
-            conv.setUnreadCount(i % 3);
-            String preview = CHAT_SNIPPETS[i % CHAT_SNIPPETS.length];
-            conv.setLastMessagePreview(preview);
-            conv.setLastCustomerMessageAt(Instant.now().minus(i % 48, ChronoUnit.HOURS));
+            conv.setStatus("OPEN");
+            conv.setUnreadCount(0);
+            conv.setLastMessagePreview("Ready for Altitude Higher Level flow");
+            conv.setLastCustomerMessageAt(Instant.now().minus(i, ChronoUnit.HOURS));
             conv.setWindowExpiresAt(Instant.now().plus(20, ChronoUnit.HOURS));
             conversations.save(conv);
-
-            Message inbound = new Message();
-            inbound.setTenantId(tenantId);
-            inbound.setConversationId(conv.getId());
-            inbound.setDirection("IN");
-            inbound.setType("text");
-            inbound.setBody(preview);
-            inbound.setDeliveryStatus("READ");
-            inbound.setWaMessageId("wamid.demo.in." + i);
-            messages.save(inbound);
 
             Message outbound = new Message();
             outbound.setTenantId(tenantId);
             outbound.setConversationId(conv.getId());
+            outbound.setCustomerId(c.getId());
             outbound.setDirection("OUT");
             outbound.setType("text");
-            outbound.setBody("Thanks " + c.getName().split(" ")[0] + ", " + demo.getCompanyName() + " team will assist you shortly.");
-            outbound.setDeliveryStatus(i % 2 == 0 ? "READ" : "DELIVERED");
-            outbound.setWaMessageId("wamid.demo.out." + i);
+            outbound.setBody("Welcome " + c.getName() + " — Altitude Labs is ready.");
+            outbound.setDeliveryStatus("SENT");
+            outbound.setSentAt(Instant.now());
+            outbound.setWaMessageId("wamid.seed." + i);
             messages.save(outbound);
         }
 
-        for (int i = 0; i < demo.getForms(); i++) {
-            FormDefinition form = new FormDefinition();
-            form.setTenantId(tenantId);
-            form.setName(FORM_NAMES[i % FORM_NAMES.length]);
-            form.setFormType(FORM_NAMES[i % FORM_NAMES.length].toUpperCase(Locale.ROOT).replace(' ', '_'));
-            form.setPublicToken("demo-form-" + (i + 1));
-            form.setStatus("PUBLISHED");
-            form.setSchemaJson("{\"fields\":[\"name\",\"mobile\",\"city\",\"notes\"],\"responses\":" + (20 + i * 7) + "}");
-            forms.save(form);
-        }
+        FormDefinition form = new FormDefinition();
+        form.setTenantId(tenantId);
+        form.setName("Altitude Lead Form");
+        form.setFormType("LEAD");
+        form.setPublicToken("altitude-lead-form");
+        form.setStatus("PUBLISHED");
+        form.setSchemaJson("{\"fields\":[\"name\",\"mobile\",\"interest\"]}");
+        forms.save(form);
 
-        log.info("Demo seed complete: tenant={}, customers={}, campaigns={}, conversations={}, forms={}",
-                tenantId, demo.getCustomers(), demo.getCampaigns(), demo.getConversations(), demo.getForms());
+        log.info("Demo seed complete: tenant={}, realCustomers={}, campaigns=1", tenantId, real.size());
     }
 }

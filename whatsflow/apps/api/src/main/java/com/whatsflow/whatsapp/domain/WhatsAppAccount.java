@@ -28,6 +28,30 @@ public class WhatsAppAccount extends TenantEntity {
     @Column(name = "verified_name")
     private String verifiedName;
 
+    @Column(name = "profile_about", length = 512)
+    private String profileAbout;
+
+    @Column(name = "profile_description", length = 1000)
+    private String profileDescription;
+
+    @Column(name = "profile_email")
+    private String profileEmail;
+
+    @Column(name = "profile_websites_json", columnDefinition = "TEXT")
+    private String profileWebsitesJson;
+
+    @Column(name = "profile_address", length = 512)
+    private String profileAddress;
+
+    @Column(name = "profile_vertical", length = 64)
+    private String profileVertical;
+
+    @Column(name = "profile_picture_url", length = 1024)
+    private String profilePictureUrl;
+
+    @Column(name = "profile_synced_at")
+    private java.time.Instant profileSyncedAt;
+
     @Column(name = "access_token_enc", columnDefinition = "TEXT")
     private String accessTokenEnc;
 

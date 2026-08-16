@@ -20,4 +20,25 @@ public class MockWhatsAppProvider implements WhatsAppProvider {
     @Override public Map<String, Object> sendMedia(String phoneNumberId, String accessToken, String to, String type, String link, String caption) {
         return sendText(phoneNumberId, accessToken, to, type + ":" + link);
     }
+
+    @Override
+    public Map<String, Object> sendInteractiveButtons(String phoneNumberId, String accessToken, String to,
+                                                      String bodyText, List<Map<String, String>> buttons) {
+        return Map.of(
+                "messaging_product", "whatsapp",
+                "messages", List.of(Map.of("id", "wamid.mock.btn." + UUID.randomUUID())),
+                "mock", Map.of("body", bodyText, "buttons", buttons == null ? List.of() : buttons)
+        );
+    }
+
+    @Override
+    public Map<String, Object> sendInteractiveList(String phoneNumberId, String accessToken, String to,
+                                                   String bodyText, String buttonLabel,
+                                                   List<Map<String, String>> rows) {
+        return Map.of(
+                "messaging_product", "whatsapp",
+                "messages", List.of(Map.of("id", "wamid.mock.list." + UUID.randomUUID())),
+                "mock", Map.of("body", bodyText, "button", buttonLabel, "rows", rows == null ? List.of() : rows)
+        );
+    }
 }

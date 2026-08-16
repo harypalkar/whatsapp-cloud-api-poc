@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties({
         WhatsFlowProperties.class,
         WhatsAppProperties.class,
+        CampaignWorkerProperties.class,
         JwtProperties.class,
         MinioProperties.class,
         DemoProperties.class

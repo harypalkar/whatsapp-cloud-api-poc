@@ -38,6 +38,8 @@ whatsapp:
   api-version: ${WHATSAPP_API_VERSION:v23.0}
 
 whatsflow:
+  campaign:
+    auto-send-enabled: false
   jwt:
     secret: ${WHATSFLOW_JWT_SECRET:local-dev-secret-key-must-be-32-bytes-min}
   encryption:

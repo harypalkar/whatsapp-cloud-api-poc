@@ -7,6 +7,8 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 @Getter
@@ -35,4 +37,19 @@ public class Lead extends TenantEntity {
 
     @Column(name = "assigned_agent_id")
     private UUID assignedAgentId;
+
+    @Column(length = 32)
+    private String priority = "MEDIUM";
+
+    @Column(name = "estimated_value")
+    private BigDecimal estimatedValue;
+
+    @Column(name = "actual_value")
+    private BigDecimal actualValue;
+
+    @Column(name = "converted_at")
+    private Instant convertedAt;
+
+    @Column(length = 64)
+    private String intent;
 }

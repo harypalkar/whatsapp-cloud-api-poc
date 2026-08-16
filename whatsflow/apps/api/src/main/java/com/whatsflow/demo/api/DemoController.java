@@ -7,12 +7,16 @@ import com.whatsflow.crm.repository.LeadRepository;
 import com.whatsflow.crm.service.CustomerTimelineService;
 import com.whatsflow.customer.repository.CustomerRepository;
 import com.whatsflow.demo.config.DemoProperties;
+import com.whatsflow.demo.service.DemoAltitudeFlowService;
 import com.whatsflow.demo.service.DemoCatalogService;
+import com.whatsflow.demo.service.DemoOutboundControlService;
 import com.whatsflow.demo.service.DemoPromoService;
 import com.whatsflow.exception.BusinessException;
 import com.whatsflow.exception.ErrorCode;
 import com.whatsflow.tenant.TenantContext;
 import com.whatsflow.webhook.service.WebhookService;
+import com.whatsflow.whatsapp.service.WhatsAppBusinessProfileService;
+import com.whatsflow.whatsapp.service.WhatsAppSendReadinessService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +33,7 @@ import java.util.UUID;
 public class DemoController {
 
     private final DemoCatalogService catalog;
+    private final DemoAltitudeFlowService altitudeFlow;
     private final DemoProperties props;
     private final DemoPromoService promoService;
     private final WhatsAppProperties whatsApp;
@@ -38,12 +43,19 @@ public class DemoController {
     private final LeadRepository leads;
     private final FollowUpTaskRepository tasks;
     private final Environment env;
+    private final WhatsAppBusinessProfileService profile;
+    private final WhatsAppSendReadinessService sendReadiness;
+    private final DemoOutboundControlService outboundControl;
 
-    public DemoController(DemoCatalogService catalog, DemoProperties props, DemoPromoService promoService,
+    public DemoController(DemoCatalogService catalog, DemoAltitudeFlowService altitudeFlow,
+                          DemoProperties props, DemoPromoService promoService,
                           WhatsAppProperties whatsApp, WebhookService webhooks, CustomerRepository customers,
                           CustomerTimelineService timeline, LeadRepository leads, FollowUpTaskRepository tasks,
-                          Environment env) {
+                          Environment env, WhatsAppBusinessProfileService profile,
+                          WhatsAppSendReadinessService sendReadiness,
+                          DemoOutboundControlService outboundControl) {
         this.catalog = catalog;
+        this.altitudeFlow = altitudeFlow;
         this.props = props;
         this.promoService = promoService;
         this.whatsApp = whatsApp;
@@ -53,6 +65,9 @@ public class DemoController {
         this.leads = leads;
         this.tasks = tasks;
         this.env = env;
+        this.profile = profile;
+        this.sendReadiness = sendReadiness;
+        this.outboundControl = outboundControl;
     }
 
     @GetMapping("/status")
@@ -66,8 +81,14 @@ public class DemoController {
         m.put("primaryCustomer", props.getPrimaryCustomerPhone());
         m.put("promoCode", props.getPromoCode());
         m.put("campaignName", props.getCampaignName());
+        m.put("whatsappReadiness", sendReadiness.readiness());
         m.put("hint", "Login with demo user when Demo Mode is enabled on the API.");
         return ApiResponse.ok(m);
+    }
+
+    @GetMapping("/whatsapp/readiness")
+    public ApiResponse<Map<String, Object>> whatsappReadiness() {
+        return ApiResponse.ok(sendReadiness.readiness());
     }
 
     @GetMapping("/catalog")
@@ -98,11 +119,37 @@ public class DemoController {
         ));
     }
 
+    @PostMapping("/altitude-flow/run")
+    public ApiResponse<Map<String, Object>> runAltitudeMockFlow() {
+        requireDemo();
+        return ApiResponse.ok(altitudeFlow.runMockDemo(), "Altitude mock flow completed for 3 customers");
+    }
+
+    /** Pause all RUNNING campaigns and QUEUED flow states — stops background WhatsApp spam. */
+    @PostMapping("/campaigns/stop-outbound")
+    public ApiResponse<Map<String, Object>> stopOutbound() {
+        requireDemo();
+        return ApiResponse.ok(outboundControl.stopAllOutbound(TenantContext.requireTenantId()));
+    }
+
     @PostMapping("/whatsapp/send-promo")
     public ApiResponse<Map<String, Object>> sendPromo(@RequestBody(required = false) Map<String, String> body) {
         requireDemo();
         String mobile = body != null ? body.get("mobile") : null;
-        return ApiResponse.ok(promoService.sendPromo(mobile));
+        boolean confirmReal = body != null && Boolean.parseBoolean(body.getOrDefault("confirmReal", "false"));
+        return ApiResponse.ok(promoService.sendPromo(mobile, confirmReal));
+    }
+
+    /** Direct send template to Harish (917506426501). Requires Meta + confirmReal=true. */
+    @PostMapping("/whatsapp/send-harish")
+    public ApiResponse<Map<String, Object>> sendHarish(@RequestBody(required = false) Map<String, String> body) {
+        requireDemo();
+        boolean confirmReal = body == null || Boolean.parseBoolean(body.getOrDefault("confirmReal", "true"));
+        sendReadiness.assertCanDeliverToPhone(confirmReal);
+        Map<String, Object> result = promoService.sendPromo(props.resolveCustomer1(), true);
+        result.put("target", "Harish");
+        result.put("mobile", props.resolveCustomer1());
+        return ApiResponse.ok(result, "Template sent to Harish via Meta");
     }
 
     @PostMapping("/whatsapp/simulate-reply")
@@ -129,9 +176,10 @@ public class DemoController {
                 .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, "+" + phone));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("company", props.getCompanyName());
+        m.put("brandName", "Altitude Labs");
         m.put("provider", whatsApp.getProvider());
         m.put("mode", "meta".equalsIgnoreCase(whatsApp.getProvider()) ? "REAL" : "DEMO_SIMULATED");
-        m.put("businessNumber", "+91 95126 18333");
+        m.put("senderProfile", profile.senderProfileCard());
         m.put("primaryCustomer", phone);
         m.put("promoCode", props.getPromoCode());
         m.put("campaignName", props.getCampaignName());
