@@ -43,6 +43,9 @@ public class CampaignState extends TenantEntity {
     @Column(name = "last_provider_message_id")
     private String lastProviderMessageId;
 
+    @Column(name = "last_sent_node_id", length = 128)
+    private String lastSentNodeId;
+
     @Column(length = 128)
     private String interest;
 

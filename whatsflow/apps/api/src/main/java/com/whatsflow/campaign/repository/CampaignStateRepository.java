@@ -3,7 +3,12 @@ package com.whatsflow.campaign.repository;
 import com.whatsflow.campaign.domain.CampaignState;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,6 +20,12 @@ public interface CampaignStateRepository extends JpaRepository<CampaignState, UU
 
     List<CampaignState> findByTenantIdAndStateAndDeletedFalse(UUID tenantId, String state);
 
+    List<CampaignState> findByTenantIdAndCampaignIdAndCustomerIdAndStateAndDeletedFalse(
+            UUID tenantId, UUID campaignId, UUID customerId, String state);
+
+    Optional<CampaignState> findFirstByTenantIdAndCampaignIdAndCustomerIdAndStateInAndDeletedFalse(
+            UUID tenantId, UUID campaignId, UUID customerId, Collection<String> states);
+
     List<CampaignState> findTop50ByStateAndDeletedFalseOrderByLastActivityAtAsc(String state);
 
     Optional<CampaignState> findFirstByTenantIdAndCustomerIdAndStateInAndDeletedFalseOrderByLastActivityAtDesc(
@@ -23,4 +34,20 @@ public interface CampaignStateRepository extends JpaRepository<CampaignState, UU
     Optional<CampaignState> findByIdAndTenantIdAndDeletedFalse(UUID id, UUID tenantId);
 
     long countByTenantIdAndCampaignIdAndInterestIgnoreCaseAndDeletedFalse(UUID tenantId, UUID campaignId, String interest);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE CampaignState s
+            SET s.state = 'RUNNING', s.lastActivityAt = :now
+            WHERE s.id = :id AND s.state = 'QUEUED' AND s.deleted = false
+            """)
+    int claimQueued(@Param("id") UUID id, @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE CampaignState s
+            SET s.state = 'RUNNING', s.lastActivityAt = :now
+            WHERE s.id = :id AND s.state = 'WAITING_FOR_REPLY' AND s.deleted = false
+            """)
+    int claimWaitingReply(@Param("id") UUID id, @Param("now") Instant now);
 }
