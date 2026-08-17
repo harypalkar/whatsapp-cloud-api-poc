@@ -1,6 +1,7 @@
 package com.whatsflow.campaign.api;
 
 import com.whatsflow.campaign.domain.Campaign;
+import com.whatsflow.campaign.domain.CampaignError;
 import com.whatsflow.campaign.domain.CampaignEvent;
 import com.whatsflow.campaign.domain.CampaignRecipient;
 import com.whatsflow.campaign.domain.CampaignState;
@@ -132,7 +133,19 @@ public class CampaignController {
         }
         result.put("processNow", processNow);
         result.put("autoSendEnabled", workerProps.isAutoSendEnabled());
-        return ApiResponse.ok(result, processNow ? "Flow campaign started" : "Flow queued — click send in Demo Control to deliver");
+        return ApiResponse.ok(result, processNow
+                ? "Flow campaign started — messages sending now"
+                : "Flow queued — pass processNow=true to send immediately");
+    }
+
+    @PostMapping("/{id}/recipients")
+    public ApiResponse<Map<String, Object>> addRecipient(@PathVariable UUID id, @RequestBody Map<String, String> body) {
+        return ApiResponse.ok(flowEngine.addRecipient(id, body.get("name"), body.get("mobile")), "Recipient added");
+    }
+
+    @GetMapping("/{id}/flow/errors")
+    public ApiResponse<List<CampaignError>> flowErrors(@PathVariable UUID id) {
+        return ApiResponse.ok(flowEngine.listFlowErrors(id));
     }
 
     @GetMapping("/{id}/flow/states")

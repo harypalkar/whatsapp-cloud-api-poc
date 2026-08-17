@@ -52,6 +52,8 @@ import java.util.*;
 public class CampaignFlowEngine {
     private static final Logger log = LoggerFactory.getLogger(CampaignFlowEngine.class);
     private static final ThreadLocal<Boolean> REPLY_DRIVEN_SEND = ThreadLocal.withInitial(() -> false);
+    /** True while processing a queued campaign start (template → buttons in one run). */
+    private static final ThreadLocal<Boolean> FLOW_START_SEND = ThreadLocal.withInitial(() -> false);
 
     private final CampaignRepository campaigns;
     private final CampaignVersionRepository versions;
@@ -355,8 +357,43 @@ public class CampaignFlowEngine {
         out.put("queued", started.stream().filter(m -> "QUEUED".equals(m.get("status"))).count());
         out.put("skipped", started.stream().filter(m -> "SKIPPED".equals(m.get("status"))).count());
         out.put("recipients", started);
-        out.put("message", "Recipients queued — process explicitly via Demo Control or processNow=true");
+        out.put("message", processNowHint());
         return out;
+    }
+
+    private static String processNowHint() {
+        return "Recipients queued — pass processNow=true on /flow/start to send immediately";
+    }
+
+    /** Add a customer to an existing campaign audience (same flow JSON). */
+    @Transactional
+    public Map<String, Object> addRecipient(UUID campaignId, String name, String mobile) {
+        UUID tenantId = TenantContext.requireTenantId();
+        requireCampaign(campaignId, tenantId);
+        Customer customer = upsertCustomerByMobile(tenantId, name, mobile);
+        CampaignRecipient recipient = recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(
+                        tenantId, campaignId, customer.getId())
+                .orElseGet(() -> {
+                    CampaignRecipient r = new CampaignRecipient();
+                    r.setTenantId(tenantId);
+                    r.setCampaignId(campaignId);
+                    r.setCustomerId(customer.getId());
+                    r.setPhoneNumber(customer.getMobileE164());
+                    r.setStatus("QUEUED");
+                    return recipients.save(r);
+                });
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("customerId", customer.getId());
+        out.put("recipientId", recipient.getId());
+        out.put("name", customer.getName());
+        out.put("mobile", customer.getMobileE164());
+        out.put("status", recipient.getStatus());
+        return out;
+    }
+
+    public List<CampaignError> listFlowErrors(UUID campaignId) {
+        return campaignErrors.findByTenantIdAndCampaignIdAndDeletedFalse(
+                TenantContext.requireTenantId(), campaignId);
     }
 
     private void cancelStaleQueuedStates(UUID tenantId, UUID campaignId, UUID customerId) {
@@ -661,7 +698,12 @@ public class CampaignFlowEngine {
             state.setState("RUNNING");
         }
         states.save(state);
-        return executeNode(version, state, customer, findNode(flow, state.getCurrentNodeId()));
+        FLOW_START_SEND.set(true);
+        try {
+            return executeNode(version, state, customer, findNode(flow, state.getCurrentNodeId()));
+        } finally {
+            FLOW_START_SEND.remove();
+        }
     }
 
     private Map<String, Object> executeNode(CampaignVersion version, CampaignState state, Customer customer, JsonNode node) {
@@ -717,15 +759,18 @@ public class CampaignFlowEngine {
 
             if ("meta".equalsIgnoreCase(provider.id()) && requiresWhatsAppSession(type)
                     && !hasOpenWhatsAppSession(tenantId, customer)) {
+                if (StringUtils.hasText(state.getLastSentNodeId())) {
+                    return handleMetaSessionBlocked(state, customer, nodeId, null);
+                }
                 state.setState("WAITING_FOR_REPLY");
                 state.setLastActivityAt(Instant.now());
                 states.save(state);
                 recordEvent(tenantId, state.getCampaignId(), customer.getId(), "SESSION_GATE_BLOCKED",
-                        "{\"nodeId\":\"" + nodeId + "\",\"reason\":\"24h session not open — customer must reply on WhatsApp first\"}");
+                        "{\"nodeId\":\"" + nodeId + "\",\"reason\":\"24h session not open\"}");
                 log.warn("CAMPAIGN_EXECUTION campaign={} customer={} node={} event=SESSION_GATE_BLOCKED type={}",
                         state.getCampaignId(), customer.getId(), nodeId, type);
                 return Map.of("status", "SESSION_GATE_BLOCKED", "nodeId", nodeId, "customerId", customer.getId(),
-                        "hint", "Customer must reply on WhatsApp (e.g. YES) before interactive messages can be delivered.");
+                        "hint", "Customer must reply on WhatsApp before this message can be delivered.");
             }
 
             if (alreadyDeliveredNode(state, nodeId)) {
@@ -814,6 +859,9 @@ public class CampaignFlowEngine {
             JsonNode flow = readFlow(version);
             return executeNode(version, state, customer, findNode(flow, next));
         } catch (Exception ex) {
+            if (isMetaSessionBlockedError(ex.getMessage())) {
+                return handleMetaSessionBlocked(state, customer, nodeId, ex);
+            }
             persistSendError(state, customer, nodeId, ex);
             fail(state, ex.getMessage());
             return Map.of("status", "FAILED", "nodeId", nodeId, "error", Objects.toString(ex.getMessage(), ""));
@@ -917,6 +965,92 @@ public class CampaignFlowEngine {
                 }
             });
         }
+    }
+
+    private Map<String, Object> handleMetaSessionBlocked(CampaignState state, Customer customer, String nodeId,
+                                                         Exception ex) {
+        UUID tenantId = state.getTenantId();
+        String hint = "Template delivered. Buttons blocked by Meta until customer replies once.";
+        state.setState("WAITING_FOR_REPLY");
+        state.setCurrentNodeId(nodeId);
+        state.setFailureReason(hint);
+        state.setLastActivityAt(Instant.now());
+        states.save(state);
+
+        CampaignError err = new CampaignError();
+        err.setTenantId(tenantId);
+        err.setCampaignId(state.getCampaignId());
+        err.setErrorCode(metaSessionErrorCode(ex == null ? null : ex.getMessage()));
+        err.setErrorMessage(hint);
+        err.setRetryable(true);
+        err.setRetryCount(0);
+        recipients.findFirstByTenantIdAndCustomerIdAndDeletedFalseOrderByCreatedDateDesc(tenantId, customer.getId())
+                .ifPresent(r -> {
+                    if (state.getCampaignId().equals(r.getCampaignId())) {
+                        err.setCampaignRecipientId(r.getId());
+                        if ("QUEUED".equalsIgnoreCase(r.getStatus())) {
+                            r.setStatus("SENT");
+                        }
+                        r.setFailureReason(hint);
+                        recipients.save(r);
+                    }
+                });
+        campaignErrors.save(err);
+
+        recordEvent(tenantId, state.getCampaignId(), customer.getId(), "SESSION_GATE_BLOCKED",
+                "{\"nodeId\":\"" + nodeId + "\",\"metaCode\":\"" + escape(err.getErrorCode()) + "\"}");
+        log.warn("CAMPAIGN_EXECUTION campaign={} customer={} node={} event=META_SESSION_BLOCKED code={}",
+                state.getCampaignId(), customer.getId(), nodeId, err.getErrorCode());
+        return Map.of("status", "SESSION_GATE_BLOCKED", "nodeId", nodeId, "customerId", customer.getId(),
+                "hint", hint, "metaErrorCode", err.getErrorCode());
+    }
+
+    private static boolean isMetaSessionBlockedError(String msg) {
+        if (!StringUtils.hasText(msg)) return false;
+        String m = msg.toLowerCase(Locale.ROOT);
+        return msg.contains("131047") || msg.contains("131026")
+                || m.contains("re-engagement") || m.contains("24 hour") || m.contains("24-hour");
+    }
+
+    private static String metaSessionErrorCode(String msg) {
+        if (msg != null && msg.contains("131047")) return "META_131047";
+        if (msg != null && msg.contains("131026")) return "META_131026";
+        return "META_SESSION_BLOCKED";
+    }
+
+    private Customer upsertCustomerByMobile(UUID tenantId, String name, String mobile) {
+        if (!StringUtils.hasText(mobile)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "mobile is required");
+        }
+        String digits = mobile.replaceAll("[^0-9]", "");
+        if (digits.length() < 10) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Invalid mobile: " + mobile);
+        }
+        String e164 = digits.startsWith("91") && digits.length() >= 12
+                ? "+" + digits
+                : "+91" + digits.substring(Math.max(0, digits.length() - 10));
+        Customer customer = customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, e164)
+                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, digits))
+                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, "+" + digits))
+                .orElseGet(() -> {
+                    Customer c = new Customer();
+                    c.setTenantId(tenantId);
+                    c.setMobileE164(e164);
+                    c.setName(StringUtils.hasText(name) ? name : ("Customer " + digits.substring(digits.length() - 4)));
+                    c.setOptedIn(true);
+                    c.setBlacklisted(false);
+                    c.setAttributesJson("{\"source\":\"campaign-recipient\"}");
+                    return customers.save(c);
+                });
+        if (StringUtils.hasText(name) && !name.equals(customer.getName())) {
+            customer.setName(name);
+            customers.save(customer);
+        }
+        if (!customer.isOptedIn()) {
+            customer.setOptedIn(true);
+            customers.save(customer);
+        }
+        return customer;
     }
 
     private void persistSendError(CampaignState state, Customer customer, String nodeId, Exception ex) {
@@ -1029,7 +1163,7 @@ public class CampaignFlowEngine {
     }
 
     private boolean hasOpenWhatsAppSession(UUID tenantId, Customer customer) {
-        if (Boolean.TRUE.equals(REPLY_DRIVEN_SEND.get())) {
+        if (Boolean.TRUE.equals(REPLY_DRIVEN_SEND.get()) || Boolean.TRUE.equals(FLOW_START_SEND.get())) {
             return true;
         }
         return conversations.findByTenantIdAndCustomerIdAndDeletedFalse(tenantId, customer.getId())

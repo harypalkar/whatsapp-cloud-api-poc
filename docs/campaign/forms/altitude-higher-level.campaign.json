@@ -2,7 +2,7 @@
   "formVersion": "2.0",
   "campaign": {
     "name": "Altitude Higher Level",
-    "description": "Real Meta flow: template open, customer reply, Strength/Energy/Focus buttons",
+    "description": "Real Meta flow: template then immediate Strength/Energy/Focus buttons",
     "objective": "LEAD_GENERATION",
     "channel": "WHATSAPP",
     "templateName": "altitude_welcome_promo",
@@ -36,14 +36,6 @@
         "type": "TEMPLATE",
         "templateName": "altitude_welcome_promo",
         "promoCode": "WELCOME20",
-        "nextNode": "ENTRY_OPEN_WAIT"
-      },
-      {
-        "id": "ENTRY_OPEN_WAIT",
-        "type": "WAIT_FOR_REPLY",
-        "acceptAny": true,
-        "silent": true,
-        "body": "Waiting for any customer reply",
         "nextNode": "ENTRY_ASK"
       },
       {
