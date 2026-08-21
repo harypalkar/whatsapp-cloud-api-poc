@@ -5,22 +5,28 @@ import com.whatsflow.config.WhatsAppProperties;
 import com.whatsflow.crm.repository.FollowUpTaskRepository;
 import com.whatsflow.crm.repository.LeadRepository;
 import com.whatsflow.crm.service.CustomerTimelineService;
+import com.whatsflow.customer.domain.Customer;
 import com.whatsflow.customer.repository.CustomerRepository;
 import com.whatsflow.demo.config.DemoProperties;
 import com.whatsflow.demo.service.DemoAltitudeFlowService;
 import com.whatsflow.demo.service.DemoCatalogService;
 import com.whatsflow.demo.service.DemoOutboundControlService;
 import com.whatsflow.demo.service.DemoPromoService;
-import com.whatsflow.exception.BusinessException;
+import com.whatsflow.message.domain.Message;
+import com.whatsflow.message.repository.MessageRepository;
 import com.whatsflow.exception.ErrorCode;
 import com.whatsflow.tenant.TenantContext;
 import com.whatsflow.webhook.service.WebhookService;
 import com.whatsflow.whatsapp.service.WhatsAppBusinessProfileService;
 import com.whatsflow.whatsapp.service.WhatsAppSendReadinessService;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.whatsflow.exception.BusinessException;
 import org.springframework.core.env.Environment;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +52,7 @@ public class DemoController {
     private final WhatsAppBusinessProfileService profile;
     private final WhatsAppSendReadinessService sendReadiness;
     private final DemoOutboundControlService outboundControl;
+    private final MessageRepository messages;
 
     public DemoController(DemoCatalogService catalog, DemoAltitudeFlowService altitudeFlow,
                           DemoProperties props, DemoPromoService promoService,
@@ -53,7 +60,7 @@ public class DemoController {
                           CustomerTimelineService timeline, LeadRepository leads, FollowUpTaskRepository tasks,
                           Environment env, WhatsAppBusinessProfileService profile,
                           WhatsAppSendReadinessService sendReadiness,
-                          DemoOutboundControlService outboundControl) {
+                          DemoOutboundControlService outboundControl, MessageRepository messages) {
         this.catalog = catalog;
         this.altitudeFlow = altitudeFlow;
         this.props = props;
@@ -68,6 +75,7 @@ public class DemoController {
         this.profile = profile;
         this.sendReadiness = sendReadiness;
         this.outboundControl = outboundControl;
+        this.messages = messages;
     }
 
     @GetMapping("/status")
@@ -89,6 +97,59 @@ public class DemoController {
     @GetMapping("/whatsapp/readiness")
     public ApiResponse<Map<String, Object>> whatsappReadiness() {
         return ApiResponse.ok(sendReadiness.readiness());
+    }
+
+    /** Why phone may show nothing — last sends, target number, Meta checklist. */
+    @GetMapping("/whatsapp/delivery-check")
+    public ApiResponse<Map<String, Object>> deliveryCheck(@RequestParam(required = false) String mobile) {
+        requireDemo();
+        UUID tenantId = TenantContext.requireTenantId();
+        String digits = StringUtils.hasText(mobile) ? mobile.replaceAll("\\D", "") : props.resolveCustomer1();
+        if (digits.length() == 10) {
+            digits = "91" + digits;
+        }
+        final String target = digits;
+        Customer customer = customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, "+" + target)
+                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, target))
+                .orElse(null);
+
+        Map<String, Object> out = new LinkedHashMap<>(sendReadiness.readiness());
+        out.put("senderDisplay", "+91 95126 18333");
+        out.put("senderPhoneNumberId", whatsApp.getPhoneNumberId());
+        out.put("targetMobile", "+" + target);
+        out.put("targetMobileDigits", target);
+        out.put("customerFound", customer != null);
+        out.put("customerName", customer != null ? customer.getName() : props.getPrimaryCustomerName());
+        out.put("webhookUrl", "https://overreach-wired-copper.ngrok-free.dev/webhook/whatsapp");
+        out.put("verifyToken", whatsApp.getVerifyToken());
+
+        List<Map<String, Object>> recent = new ArrayList<>();
+        if (customer != null) {
+            try {
+                for (Message m : messages.findByTenantIdAndCustomerIdAndDirectionAndDeletedFalseOrderByCreatedDateDesc(
+                        tenantId, customer.getId(), "OUT", PageRequest.of(0, 5))) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("type", m.getType());
+                    row.put("status", m.getDeliveryStatus());
+                    row.put("body", m.getBody());
+                    row.put("waMessageId", m.getWaMessageId());
+                    row.put("sentAt", m.getSentAt());
+                    row.put("metaErrors", m.getMetaErrorsJson());
+                    recent.add(row);
+                }
+            } catch (Exception ex) {
+                out.put("lastOutboundError", ex.getMessage());
+            }
+        }
+        out.put("lastOutbound", recent);
+        out.put("checklist", List.of(
+                "Meta Developer Console -> WhatsApp -> API Setup -> add test number exactly as +" + target,
+                "On phone: open WhatsApp -> Updates tab (business templates often land here)",
+                "Search chat: 9512618333 or Altitude Labs (sender +91 95126 18333)",
+                "Confirm this SIM is +" + target + " — if your number is different, add it in Meta and as campaign recipient",
+                "Restart backend after changing WHATSAPP_TOKEN in .env",
+                "Keep ngrok running for button taps after Welcome"));
+        return ApiResponse.ok(out);
     }
 
     @GetMapping("/catalog")
@@ -157,6 +218,20 @@ public class DemoController {
         requireDemo();
         UUID tenantId = TenantContext.requireTenantId();
         String mobile = body.getOrDefault("mobile", props.getPrimaryCustomerPhone());
+        String buttonId = body.get("buttonId");
+        String buttonTitle = body.get("buttonTitle");
+        if (StringUtils.hasText(buttonId) || StringUtils.hasText(buttonTitle)) {
+            webhooks.simulateInboundButtonReply(tenantId, mobile,
+                    StringUtils.hasText(buttonId) ? buttonId : "opt",
+                    StringUtils.hasText(buttonTitle) ? buttonTitle : body.getOrDefault("text", "Strength"));
+            return ApiResponse.ok(Map.of(
+                    "status", "SIMULATED",
+                    "mobile", mobile,
+                    "buttonId", buttonId,
+                    "buttonTitle", buttonTitle,
+                    "message", "Interactive button tap processed into campaign flow"
+            ));
+        }
         String text = body.getOrDefault("text", "Interested");
         webhooks.simulateInboundReply(tenantId, mobile, text);
         return ApiResponse.ok(Map.of(

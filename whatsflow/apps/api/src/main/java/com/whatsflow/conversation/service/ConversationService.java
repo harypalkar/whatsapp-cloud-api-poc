@@ -24,7 +24,8 @@ public class ConversationService {
 
     @Transactional(readOnly = true)
     public Page<Conversation> list(Pageable pageable) {
-        return conversations.findByTenantIdAndDeletedFalseOrderByModifiedDateDesc(TenantContext.requireTenantId(), pageable);
+        return conversations.findByTenantIdAndDeletedFalseOrderByLastMessageAtDescModifiedDateDesc(
+                TenantContext.requireTenantId(), pageable);
     }
 
     @Transactional
@@ -38,7 +39,7 @@ public class ConversationService {
     @Transactional(readOnly = true)
     public Page<Message> timeline(UUID conversationId, Pageable pageable) {
         require(conversationId);
-        return messages.findByTenantIdAndConversationIdAndDeletedFalseOrderByCreatedDateAsc(
+        return messages.findByTenantIdAndConversationIdAndDeletedFalseOrderByCreatedDateDesc(
                 TenantContext.requireTenantId(), conversationId, pageable);
     }
 

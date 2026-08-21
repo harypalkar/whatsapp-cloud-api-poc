@@ -104,9 +104,9 @@ public class CampaignController {
     @PostMapping("/{id}/flow/validate")
     public ApiResponse<Map<String, Object>> validateFlow(@PathVariable UUID id, @RequestBody(required = false) Map<String, Object> flow) {
         if (flow == null || flow.isEmpty()) {
-            Map<String, Object> existing = flowEngine.getLatestFlow(TenantContext.requireTenantId(), id);
+            UUID tenantId = TenantContext.requireTenantId();
             @SuppressWarnings("unchecked")
-            Map<String, Object> parsed = (Map<String, Object>) existing.get("flow");
+            Map<String, Object> parsed = (Map<String, Object>) flowEngine.getPublishedFlow(tenantId, id).get("flow");
             return ApiResponse.ok(flowEngine.validateFlow(parsed));
         }
         return ApiResponse.ok(flowEngine.validateFlow(flow));
@@ -127,11 +127,7 @@ public class CampaignController {
         String idem = body.get("idempotencyKey") == null ? null : body.get("idempotencyKey").toString();
         boolean confirmReal = Boolean.TRUE.equals(body.get("confirmReal"));
         boolean processNow = Boolean.TRUE.equals(body.get("processNow")) || workerProps.isAutoSendEnabled();
-        Map<String, Object> result = flowEngine.start(id, customerIds, idem, confirmReal);
-        if (processNow) {
-            flowEngine.processQueuedFlowStates(50);
-        }
-        result.put("processNow", processNow);
+        Map<String, Object> result = flowEngine.start(id, customerIds, idem, confirmReal, processNow);
         result.put("autoSendEnabled", workerProps.isAutoSendEnabled());
         return ApiResponse.ok(result, processNow
                 ? "Flow campaign started — messages sending now"
@@ -141,6 +137,11 @@ public class CampaignController {
     @PostMapping("/{id}/recipients")
     public ApiResponse<Map<String, Object>> addRecipient(@PathVariable UUID id, @RequestBody Map<String, String> body) {
         return ApiResponse.ok(flowEngine.addRecipient(id, body.get("name"), body.get("mobile")), "Recipient added");
+    }
+
+    @DeleteMapping("/{id}/recipients")
+    public ApiResponse<Map<String, Object>> removeRecipient(@PathVariable UUID id, @RequestParam String mobile) {
+        return ApiResponse.ok(flowEngine.removeRecipient(id, mobile), "Recipient removed");
     }
 
     @GetMapping("/{id}/flow/errors")

@@ -44,6 +44,23 @@ public class WhatsAppBusinessProfileService {
     public Map<String, Object> senderProfileCard() {
         UUID tenantId = TenantContext.requireTenantId();
         WhatsAppAccount account = requireAccount(tenantId);
+        if ("meta".equalsIgnoreCase(whatsApp.getProvider()) && StringUtils.hasText(whatsApp.getAccessToken())) {
+            try {
+                MetaCloudProvider meta = meta();
+                Map<String, Object> phone = meta.getPhoneNumberDetails(credentials());
+                if (phone.get("verified_name") != null) {
+                    account.setVerifiedName(String.valueOf(phone.get("verified_name")));
+                }
+                if (phone.get("display_phone_number") != null) {
+                    account.setDisplayPhone(String.valueOf(phone.get("display_phone_number")));
+                }
+            } catch (Exception ex) {
+                log.debug("Live profile name lookup failed: {}", ex.getMessage());
+            }
+        }
+        if (!StringUtils.hasText(account.getVerifiedName())) {
+            account.setVerifiedName(demo.getCompanyName());
+        }
         return toCard(account, false);
     }
 
@@ -64,16 +81,26 @@ public class WhatsAppBusinessProfileService {
         WhatsAppAccount account = requireAccount(tenantId);
         syncAccountFromEnv(account);
 
-        Map<String, Object> phone = meta.getPhoneNumberDetails(credentials());
-        if (phone.get("verified_name") != null) {
-            account.setVerifiedName(String.valueOf(phone.get("verified_name")));
-        }
-        if (phone.get("display_phone_number") != null) {
-            account.setDisplayPhone(String.valueOf(phone.get("display_phone_number")));
+        Map<String, Object> phone = Map.of();
+        try {
+            phone = meta.getPhoneNumberDetails(credentials());
+            if (phone.get("verified_name") != null) {
+                account.setVerifiedName(String.valueOf(phone.get("verified_name")));
+            }
+            if (phone.get("display_phone_number") != null) {
+                account.setDisplayPhone(String.valueOf(phone.get("display_phone_number")));
+            }
+        } catch (Exception ex) {
+            log.warn("Meta phone details sync failed: {}", ex.getMessage());
         }
 
-        Map<String, Object> profile = meta.getBusinessProfile(credentials());
-        applyProfileData(account, profile);
+        Map<String, Object> profile = Map.of();
+        try {
+            profile = meta.getBusinessProfile(credentials());
+            applyProfileData(account, profile);
+        } catch (Exception ex) {
+            log.warn("Meta business profile sync failed: {}", ex.getMessage());
+        }
         account.setProfileSyncedAt(Instant.now());
         accounts.save(account);
 
@@ -193,7 +220,7 @@ public class WhatsAppBusinessProfileService {
         out.put("displayName", verified);
         out.put("displayNameApproved", nameApproved);
         out.put("displayNameWarning", nameApproved ? null :
-                "Display name not approved in Meta Business Manager. WhatsApp will show the phone number until Meta approves Altitude Labs.");
+                "WhatsApp shows the phone number until Meta approves display name \"Altitude Labs\" in Business Manager → WhatsApp Manager → Phone numbers → Display name.");
         out.put("metaConsoleSteps", List.of(
                 "Meta Business Suite → Settings → WhatsApp accounts → select your number",
                 "Business profile → Display name → set to \"Altitude Labs\" and submit for review",

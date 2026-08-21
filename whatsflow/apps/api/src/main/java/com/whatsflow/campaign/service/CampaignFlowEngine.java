@@ -252,6 +252,12 @@ public class CampaignFlowEngine {
 
     @Transactional
     public Map<String, Object> start(UUID campaignId, List<UUID> customerIds, String idempotencyKey, boolean confirmReal) {
+        return start(campaignId, customerIds, idempotencyKey, confirmReal, false);
+    }
+
+    @Transactional
+    public Map<String, Object> start(UUID campaignId, List<UUID> customerIds, String idempotencyKey,
+                                     boolean confirmReal, boolean processNow) {
         UUID tenantId = TenantContext.requireTenantId();
         Campaign campaign = requireCampaign(campaignId, tenantId);
         CampaignVersion version = versions
@@ -285,29 +291,35 @@ public class CampaignFlowEngine {
 
         campaign.setStatus("RUNNING");
         campaigns.save(campaign);
+        touchCampaign(tenantId, campaignId);
+        clearCampaignErrors(tenantId, campaignId);
 
-        List<String> activeStates = List.of("RUNNING", "WAITING_FOR_REPLY", "QUEUED");
         List<Map<String, Object>> started = new ArrayList<>();
         for (UUID customerId : customerIds) {
             Customer customer = customers.findById(customerId)
                     .filter(c -> tenantId.equals(c.getTenantId()) && !c.isDeleted())
                     .orElseThrow(() -> new NotFoundException("Customer not found: " + customerId));
-
-            Optional<CampaignState> alreadyActive = states.findFirstByTenantIdAndCampaignIdAndCustomerIdAndStateInAndDeletedFalse(
-                    tenantId, campaignId, customerId, activeStates);
-            if (alreadyActive.isPresent()) {
-                log.warn("CAMPAIGN_EXECUTION campaign={} customer={} event=START_SKIPPED reason=already_active state={}",
-                        campaignId, customerId, alreadyActive.get().getState());
-                started.add(Map.of(
-                        "status", "SKIPPED",
-                        "reason", "already_active",
-                        "customerId", customerId,
-                        "stateId", alreadyActive.get().getId(),
-                        "flowState", alreadyActive.get().getState()));
+            try {
+                assertNotMarketingThrottled(tenantId, customer);
+            } catch (BusinessException ex) {
+                Map<String, Object> skipped = new LinkedHashMap<>();
+                skipped.put("status", "FAILED");
+                skipped.put("customerId", customerId);
+                skipped.put("mobile", customer.getMobileE164());
+                skipped.put("name", customer.getName());
+                skipped.put("error", ex.getMessage());
+                started.add(skipped);
                 continue;
             }
 
-            cancelStaleQueuedStates(tenantId, campaignId, customerId);
+            Optional<CampaignState> alreadyActive = states.findFirstByTenantIdAndCampaignIdAndCustomerIdAndStateInAndDeletedFalse(
+                    tenantId, campaignId, customerId, List.of("RUNNING", "QUEUED"));
+            if (alreadyActive.isPresent()) {
+                log.warn("CAMPAIGN_EXECUTION campaign={} customer={} event=START_REQUEUE priorState={}",
+                        campaignId, customerId, alreadyActive.get().getState());
+            }
+
+            cancelActiveStatesForResend(tenantId, campaignId, customerId);
 
             CampaignRecipient recipient = recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(
                             tenantId, campaignId, customerId)
@@ -324,6 +336,9 @@ public class CampaignFlowEngine {
                 recipient.setStatus("QUEUED");
                 recipients.save(recipient);
             }
+            recipient.setFailureReason(null);
+            recipient.setErrorCode(null);
+            recipients.save(recipient);
 
             CampaignState state = new CampaignState();
             state.setTenantId(tenantId);
@@ -340,10 +355,41 @@ public class CampaignFlowEngine {
             recordEvent(tenantId, campaignId, customerId, "CAMPAIGN_STARTED",
                     "{\"stateId\":\"" + state.getId() + "\"}");
 
-            started.add(Map.of("status", "QUEUED", "customerId", customerId, "stateId", state.getId()));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("status", "QUEUED");
+            row.put("customerId", customerId);
+            row.put("stateId", state.getId());
+            row.put("mobile", customer.getMobileE164());
+            row.put("name", customer.getName());
+
+            if (processNow) {
+                entityManager.flush();
+                try {
+                    Map<String, Object> sent = advanceToEntryAndRun(version, state, customer);
+                    row.put("status", Objects.toString(sent.get("status"), "SENT"));
+                    row.put("nodeId", sent.get("nodeId"));
+                    row.put("wamid", sent.get("wamid"));
+                    row.put("hint", sent.get("hint"));
+                } catch (Exception ex) {
+                    log.warn("CAMPAIGN_EXECUTION campaign={} customer={} event=PROCESS_NOW_FAILED error={}",
+                            campaignId, customerId, ex.getMessage());
+                    fail(state, ex.getMessage());
+                    row.put("status", "FAILED");
+                    row.put("error", Objects.toString(ex.getMessage(), "send failed"));
+                }
+            }
+            started.add(row);
         }
 
-        return buildStartResponse(campaignId, version.getId(), exec, started);
+        Map<String, Object> result = buildStartResponse(campaignId, version.getId(), exec, started);
+        long processed = started.stream()
+                .filter(m -> !List.of("QUEUED", "FAILED", "SKIPPED").contains(String.valueOf(m.get("status"))))
+                .count();
+        long failed = started.stream().filter(m -> "FAILED".equals(m.get("status"))).count();
+        result.put("processedNow", processNow ? processed + failed : 0);
+        result.put("processNow", processNow);
+        result.put("failedNow", failed);
+        return result;
     }
 
     private Map<String, Object> buildStartResponse(UUID campaignId, UUID versionId, CampaignExecution exec,
@@ -391,9 +437,44 @@ public class CampaignFlowEngine {
         return out;
     }
 
+    @Transactional
+    public Map<String, Object> removeRecipient(UUID campaignId, String mobile) {
+        UUID tenantId = TenantContext.requireTenantId();
+        requireCampaign(campaignId, tenantId);
+        if (!StringUtils.hasText(mobile)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "mobile is required");
+        }
+        String digits = mobile.replaceAll("[^0-9]", "");
+        List<CampaignRecipient> list = recipients.findByTenantIdAndCampaignIdAndDeletedFalse(tenantId, campaignId);
+        CampaignRecipient match = list.stream()
+                .filter(r -> r.getPhoneNumber() != null
+                        && r.getPhoneNumber().replaceAll("[^0-9]", "").endsWith(digits.substring(Math.max(0, digits.length() - 10))))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("Recipient not found on this campaign: " + mobile));
+        match.setDeleted(true);
+        recipients.save(match);
+        cancelActiveStatesForResend(tenantId, campaignId, match.getCustomerId());
+        return Map.of(
+                "removed", true,
+                "recipientId", match.getId(),
+                "customerId", match.getCustomerId(),
+                "mobile", Objects.toString(match.getPhoneNumber(), ""));
+    }
+
     public List<CampaignError> listFlowErrors(UUID campaignId) {
         return campaignErrors.findByTenantIdAndCampaignIdAndDeletedFalse(
                 TenantContext.requireTenantId(), campaignId);
+    }
+
+    private void cancelActiveStatesForResend(UUID tenantId, UUID campaignId, UUID customerId) {
+            for (String prior : List.of("QUEUED", "RUNNING", "WAITING_FOR_REPLY", "PAUSED", "COMPLETED", "FAILED", "AWAITING_TEMPLATE_DELIVERY")) {
+            for (CampaignState stale : states.findByTenantIdAndCampaignIdAndCustomerIdAndStateAndDeletedFalse(
+                    tenantId, campaignId, customerId, prior)) {
+                stale.setState("CANCELLED");
+                stale.setLastActivityAt(Instant.now());
+                states.save(stale);
+            }
+        }
     }
 
     private void cancelStaleQueuedStates(UUID tenantId, UUID campaignId, UUID customerId) {
@@ -446,7 +527,85 @@ public class CampaignFlowEngine {
                 }
             }
         }
+        processed += processAwaitingTemplateDeliveries(Math.max(1, batchSize - processed), 12);
         return processed;
+    }
+
+    /** Meta webhook: template delivered → send Welcome buttons (outbound-only, no customer Hi). */
+    @Transactional
+    public void onOutboundMessageStatus(UUID tenantId, Message message, String deliveryStatus) {
+        if (tenantId == null || message == null || !StringUtils.hasText(message.getWaMessageId())) {
+            return;
+        }
+        String normalized = deliveryStatus == null ? "" : deliveryStatus.toUpperCase(Locale.ROOT);
+        if ("DELIVERED".equals(normalized) || "READ".equals(normalized)) {
+            advanceAfterTemplateDelivery(tenantId, message.getWaMessageId());
+        } else if ("FAILED".equals(normalized)) {
+            failAwaitingTemplateDelivery(tenantId, message.getWaMessageId(), message.getMetaErrorsJson());
+        }
+    }
+
+    /** Fallback when DELIVERED webhook is slow — still outbound-only after template send. */
+    @Transactional
+    public int processAwaitingTemplateDeliveries(int batchSize, int minAgeSeconds) {
+        Instant cutoff = Instant.now().minus(Math.max(0, minAgeSeconds), ChronoUnit.SECONDS);
+        List<CampaignState> waiting = states.findTop20ByStateAndLastActivityAtBeforeAndDeletedFalseOrderByLastActivityAtAsc(
+                "AWAITING_TEMPLATE_DELIVERY", cutoff);
+        int advanced = 0;
+        for (CampaignState state : waiting) {
+            if (advanced >= batchSize) break;
+            if (!StringUtils.hasText(state.getLastProviderMessageId())) continue;
+            log.info("CAMPAIGN_EXECUTION state={} event=AWAITING_FALLBACK next={}",
+                    state.getId(), state.getCurrentNodeId());
+            advanceAfterTemplateDelivery(state.getTenantId(), state.getLastProviderMessageId());
+            advanced++;
+        }
+        return advanced;
+    }
+
+    private void advanceAfterTemplateDelivery(UUID tenantId, String templateWamid) {
+        states.findFirstByTenantIdAndLastProviderMessageIdAndStateAndDeletedFalse(
+                        tenantId, templateWamid, "AWAITING_TEMPLATE_DELIVERY")
+                .ifPresent(state -> {
+                    Customer customer = customers.findById(state.getCustomerId()).orElse(null);
+                    CampaignVersion version = versions.findByIdAndTenantIdAndDeletedFalse(
+                            state.getCampaignVersionId(), tenantId).orElse(null);
+                    if (customer == null || customer.isDeleted() || version == null) {
+                        fail(state, "Missing customer or version for template follow-up");
+                        return;
+                    }
+                    if (isCampaignPaused(tenantId, state.getCampaignId())) {
+                        state.setState("PAUSED");
+                        states.save(state);
+                        return;
+                    }
+                    JsonNode flow = readFlow(version);
+                    JsonNode nextNode = findNode(flow, state.getCurrentNodeId());
+                    if (nextNode == null) {
+                        fail(state, "Next node missing after template: " + state.getCurrentNodeId());
+                        return;
+                    }
+                    FLOW_START_SEND.set(true);
+                    try {
+                        state.setState("RUNNING");
+                        state.setLastActivityAt(Instant.now());
+                        states.save(state);
+                        executeNode(version, state, customer, nextNode);
+                    } finally {
+                        FLOW_START_SEND.remove();
+                    }
+                });
+    }
+
+    private void failAwaitingTemplateDelivery(UUID tenantId, String templateWamid, String metaErrors) {
+        states.findFirstByTenantIdAndLastProviderMessageIdAndStateAndDeletedFalse(
+                        tenantId, templateWamid, "AWAITING_TEMPLATE_DELIVERY")
+                .ifPresent(state -> {
+                    String reason = StringUtils.hasText(metaErrors)
+                            ? metaErrors
+                            : "Template delivery failed";
+                    fail(state, reason.length() > 900 ? reason.substring(0, 900) : reason);
+                });
     }
 
     @Transactional
@@ -494,16 +653,13 @@ public class CampaignFlowEngine {
             providerEvents.save(pe);
         }
 
-        Optional<CampaignState> waiting = states
-                .findFirstByTenantIdAndCustomerIdAndStateInAndDeletedFalseOrderByLastActivityAtDesc(
-                        tenantId, customer.getId(), List.of("WAITING_FOR_REPLY", "RUNNING"));
+        Optional<CampaignState> waiting = findActiveWaitingState(tenantId, customer.getId());
         if (waiting.isEmpty()) {
+            log.info("CAMPAIGN_EXECUTION customer={} event=INBOUND_NO_WAITING_REPLY reply={}",
+                    customer.getId(), replyText);
             return false;
         }
         CampaignState state = waiting.get();
-        if (!"WAITING_FOR_REPLY".equals(state.getState())) {
-            return false;
-        }
         if (isCampaignPaused(tenantId, state.getCampaignId())) {
             log.info("CAMPAIGN_EXECUTION campaign={} customer={} event=PAUSED_SKIP inbound ignored",
                     state.getCampaignId(), customer.getId());
@@ -517,6 +673,22 @@ public class CampaignFlowEngine {
         if (node == null) {
             fail(state, "Current node missing: " + state.getCurrentNodeId());
             return true;
+        }
+
+        if (needsResendCurrentNode(state, node)) {
+            log.info("CAMPAIGN_EXECUTION campaign={} customer={} node={} event=RESEND_PENDING_NODE",
+                    state.getCampaignId(), customer.getId(), state.getCurrentNodeId());
+            state.setFailureReason(null);
+            states.save(state);
+            REPLY_DRIVEN_SEND.set(true);
+            try {
+                executeNode(version, state, customer, node);
+            } finally {
+                REPLY_DRIVEN_SEND.remove();
+            }
+            if (!isInteractiveReply(replyText)) {
+                return true;
+            }
         }
 
         JsonNode matched = matchOption(node.path("options"), replyText);
@@ -591,6 +763,31 @@ public class CampaignFlowEngine {
         return true;
     }
 
+    private Optional<CampaignState> findActiveWaitingState(UUID tenantId, UUID customerId) {
+        List<CampaignState> waiting = states.findByTenantIdAndCustomerIdAndStateAndDeletedFalseOrderByLastActivityAtDesc(
+                tenantId, customerId, "WAITING_FOR_REPLY");
+        Optional<CampaignState> runningCampaign = waiting.stream()
+                .filter(s -> campaigns.findByIdAndTenantIdAndDeletedFalse(s.getCampaignId(), tenantId)
+                        .map(c -> "RUNNING".equalsIgnoreCase(c.getStatus()))
+                        .orElse(false))
+                .findFirst();
+        if (runningCampaign.isPresent()) {
+            return runningCampaign;
+        }
+        return waiting.stream()
+                .filter(s -> isActiveFlowCampaign(tenantId, s.getCampaignId()))
+                .findFirst();
+    }
+
+    private boolean isActiveFlowCampaign(UUID tenantId, UUID campaignId) {
+        return campaigns.findByIdAndTenantIdAndDeletedFalse(campaignId, tenantId)
+                .map(c -> {
+                    String st = c.getStatus() == null ? "" : c.getStatus().toUpperCase(Locale.ROOT);
+                    return "RUNNING".equals(st) || "PUBLISHED".equals(st) || "PAUSED".equals(st);
+                })
+                .orElse(false);
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> flowAnalytics(UUID campaignId) {
         UUID tenantId = TenantContext.requireTenantId();
@@ -634,16 +831,32 @@ public class CampaignFlowEngine {
     }
 
     @Transactional(readOnly = true)
+    public Map<String, Object> getPublishedFlow(UUID tenantId, UUID campaignId) {
+        requireCampaign(campaignId, tenantId);
+        Optional<CampaignVersion> published = versions
+                .findFirstByTenantIdAndCampaignIdAndStatusAndDeletedFalseOrderByVersionNoDesc(
+                        tenantId, campaignId, "PUBLISHED");
+        if (published.isPresent()) {
+            return versionToFlowMap(published.get());
+        }
+        return getLatestFlow(tenantId, campaignId);
+    }
+
+    @Transactional(readOnly = true)
     public Map<String, Object> getLatestFlow(UUID tenantId, UUID campaignId) {
         requireCampaign(campaignId, tenantId);
         List<CampaignVersion> list = versions.findByTenantIdAndCampaignIdAndDeletedFalseOrderByVersionNoDesc(tenantId, campaignId);
-        Map<String, Object> out = new LinkedHashMap<>();
         if (list.isEmpty()) {
+            Map<String, Object> out = new LinkedHashMap<>();
             out.put("flow", null);
             out.put("version", null);
             return out;
         }
-        CampaignVersion v = list.get(0);
+        return versionToFlowMap(list.get(0));
+    }
+
+    private Map<String, Object> versionToFlowMap(CampaignVersion v) {
+        Map<String, Object> out = new LinkedHashMap<>();
         try {
             out.put("flow", mapper.readValue(v.getFlowJson(), Map.class));
         } catch (Exception e) {
@@ -758,7 +971,7 @@ public class CampaignFlowEngine {
             }
 
             if ("meta".equalsIgnoreCase(provider.id()) && requiresWhatsAppSession(type)
-                    && !hasOpenWhatsAppSession(tenantId, customer)) {
+                    && !hasOpenWhatsAppSession(tenantId, customer, state)) {
                 if (StringUtils.hasText(state.getLastSentNodeId())) {
                     return handleMetaSessionBlocked(state, customer, nodeId, null);
                 }
@@ -770,7 +983,7 @@ public class CampaignFlowEngine {
                 log.warn("CAMPAIGN_EXECUTION campaign={} customer={} node={} event=SESSION_GATE_BLOCKED type={}",
                         state.getCampaignId(), customer.getId(), nodeId, type);
                 return Map.of("status", "SESSION_GATE_BLOCKED", "nodeId", nodeId, "customerId", customer.getId(),
-                        "hint", "Customer must reply on WhatsApp before this message can be delivered.");
+                        "hint", "Meta blocked session message — ensure template from +91 95126 18333 was delivered first.");
             }
 
             if (alreadyDeliveredNode(state, nodeId)) {
@@ -821,15 +1034,15 @@ public class CampaignFlowEngine {
             state.setLastSentNodeId(nodeId);
             state.setLastActivityAt(Instant.now());
 
-            recipients.findFirstByTenantIdAndCustomerIdAndDeletedFalseOrderByCreatedDateDesc(tenantId, customer.getId())
+            recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(
+                            tenantId, state.getCampaignId(), customer.getId())
                     .ifPresent(r -> {
-                        if (state.getCampaignId().equals(r.getCampaignId())) {
-                            r.setStatus("SENT");
-                            r.setWaMessageId(wamid);
-                            r.setMessageId(msg.getId());
-                            r.setSentAt(Instant.now());
-                            recipients.save(r);
-                        }
+                        r.setStatus("SENT");
+                        r.setWaMessageId(wamid);
+                        r.setMessageId(msg.getId());
+                        r.setSentAt(Instant.now());
+                        r.setFailureReason(null);
+                        recipients.save(r);
                     });
 
             timeline.record(tenantId, customer.getId(), "CAMPAIGN_MESSAGE_SENT", state.getCampaignId(),
@@ -853,9 +1066,19 @@ public class CampaignFlowEngine {
                 complete(state);
                 return Map.of("status", "COMPLETED", "nodeId", nodeId, "customerId", customer.getId());
             }
+            if ("TEMPLATE".equals(type) && "meta".equalsIgnoreCase(provider.id())) {
+                String delivery = waitForMetaDelivery(wamid, 12);
+                if ("FAILED".equals(delivery)) {
+                    String reason = latestMetaError(wamid);
+                    fail(state, reason);
+                    return Map.of("status", "FAILED", "nodeId", nodeId, "error", reason,
+                            "wamid", Objects.toString(wamid, ""), "customerId", customer.getId());
+                }
+            }
             state.setCurrentNodeId(next);
             state.setState("RUNNING");
             states.save(state);
+            entityManager.flush();
             JsonNode flow = readFlow(version);
             return executeNode(version, state, customer, findNode(flow, next));
         } catch (Exception ex) {
@@ -918,9 +1141,56 @@ public class CampaignFlowEngine {
         msg.setDeliveryStatus("mock".equalsIgnoreCase(provider.id()) ? "MOCK_SIMULATED" : "SENT");
         msg.setSentAt(Instant.now());
         messages.save(msg);
-        conv.setLastMessagePreview(body == null ? "" : body.substring(0, Math.min(200, body.length())));
-        conversations.save(conv);
+        touchConversation(conv, body, false);
+        touchCampaign(tenantId, state.getCampaignId());
         return msg;
+    }
+
+    private void touchConversation(Conversation conv, String body, boolean inbound) {
+        Instant now = Instant.now();
+        conv.setLastMessageAt(now);
+        String preview = body == null ? "" : body.substring(0, Math.min(200, body.length()));
+        conv.setLastMessagePreview(preview);
+        conv.setWindowExpiresAt(now.plus(24, ChronoUnit.HOURS));
+        if (inbound) {
+            conv.setLastCustomerMessageAt(now);
+            conv.setUnreadCount(conv.getUnreadCount() + 1);
+            conv.setStatus("OPEN");
+        }
+        conversations.save(conv);
+    }
+
+    private void touchCampaign(UUID tenantId, UUID campaignId) {
+        if (campaignId == null) return;
+        campaigns.findByIdAndTenantIdAndDeletedFalse(campaignId, tenantId).ifPresent(c -> {
+            c.setModifiedDate(Instant.now());
+            campaigns.save(c);
+        });
+    }
+
+    private void clearCampaignErrors(UUID tenantId, UUID campaignId) {
+        for (CampaignError err : campaignErrors.findByTenantIdAndCampaignIdAndDeletedFalse(tenantId, campaignId)) {
+            err.setDeleted(true);
+            campaignErrors.save(err);
+        }
+    }
+
+    private boolean needsResendCurrentNode(CampaignState state, JsonNode node) {
+        String nodeId = text(node, "id");
+        String type = text(node, "type").toUpperCase(Locale.ROOT);
+        boolean interactive = "BUTTON".equals(type) || "LIST".equals(type)
+                || node.path("options").isArray() && !node.path("options").isEmpty();
+        if (!interactive) return false;
+        return !nodeId.equals(state.getLastSentNodeId());
+    }
+
+    private static boolean isInteractiveReply(String replyText) {
+        if (!StringUtils.hasText(replyText)) return false;
+        String t = replyText.trim().toLowerCase(Locale.ROOT);
+        return Set.of("strength", "energy", "focus", "overall", "overall performance",
+                "discover forge", "discover blood", "main menu", "coffee", "chocolate",
+                "compare both", "explore coffee", "explore chocolate").contains(t)
+                || t.startsWith("opt_");
     }
 
     private void tagCustomer(Customer customer, String interest, String product, UUID campaignId, UUID versionId) {
@@ -970,7 +1240,7 @@ public class CampaignFlowEngine {
     private Map<String, Object> handleMetaSessionBlocked(CampaignState state, Customer customer, String nodeId,
                                                          Exception ex) {
         UUID tenantId = state.getTenantId();
-        String hint = "Template delivered. Buttons blocked by Meta until customer replies once.";
+        String hint = "Meta blocked follow-up message — wait for template delivery from +91 95126 18333 first.";
         state.setState("WAITING_FOR_REPLY");
         state.setCurrentNodeId(nodeId);
         state.setFailureReason(hint);
@@ -984,16 +1254,15 @@ public class CampaignFlowEngine {
         err.setErrorMessage(hint);
         err.setRetryable(true);
         err.setRetryCount(0);
-        recipients.findFirstByTenantIdAndCustomerIdAndDeletedFalseOrderByCreatedDateDesc(tenantId, customer.getId())
+        recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(
+                        tenantId, state.getCampaignId(), customer.getId())
                 .ifPresent(r -> {
-                    if (state.getCampaignId().equals(r.getCampaignId())) {
-                        err.setCampaignRecipientId(r.getId());
-                        if ("QUEUED".equalsIgnoreCase(r.getStatus())) {
-                            r.setStatus("SENT");
-                        }
-                        r.setFailureReason(hint);
-                        recipients.save(r);
+                    err.setCampaignRecipientId(r.getId());
+                    if ("QUEUED".equalsIgnoreCase(r.getStatus())) {
+                        r.setStatus("SENT");
                     }
+                    r.setFailureReason(hint);
+                    recipients.save(r);
                 });
         campaignErrors.save(err);
 
@@ -1053,6 +1322,80 @@ public class CampaignFlowEngine {
         return customer;
     }
 
+    private void assertNotMarketingThrottled(UUID tenantId, Customer customer) {
+        Instant since = Instant.now().minus(24, ChronoUnit.HOURS);
+        List<Message> inbound = messages.findByTenantIdAndCustomerIdAndDirectionAndDeletedFalseOrderByCreatedDateDesc(
+                tenantId, customer.getId(), "IN", org.springframework.data.domain.PageRequest.of(0, 5)).getContent();
+        boolean recentReply = inbound.stream().anyMatch(m -> {
+            Instant t = m.getCreatedDate() != null ? m.getCreatedDate() : m.getSentAt();
+            return t != null && t.isAfter(since);
+        });
+        if (recentReply) {
+            log.info("CAMPAIGN_EXECUTION customer={} event=THROTTLE_BYPASS reason=RECENT_INBOUND", customer.getId());
+            return;
+        }
+        boolean windowOpen = conversations.findByTenantIdAndCustomerIdAndDeletedFalse(tenantId, customer.getId())
+                .map(conv -> conv.getLastCustomerMessageAt() != null && conv.getLastCustomerMessageAt().isAfter(since))
+                .orElse(false);
+        if (windowOpen) {
+            log.info("CAMPAIGN_EXECUTION customer={} event=THROTTLE_BYPASS reason=WINDOW_OPEN", customer.getId());
+            return;
+        }
+
+        List<Message> recent = messages.findByTenantIdAndCustomerIdAndDirectionAndDeletedFalseOrderByCreatedDateDesc(
+                tenantId, customer.getId(), "OUT", org.springframework.data.domain.PageRequest.of(0, 8)).getContent();
+        for (Message m : recent) {
+            if (!"FAILED".equalsIgnoreCase(m.getDeliveryStatus())) continue;
+            if (m.getSentAt() != null && m.getSentAt().isBefore(Instant.now().minus(12, ChronoUnit.HOURS))) continue;
+            String err = Objects.toString(m.getMetaErrorsJson(), "");
+            if (err.contains("131049")) {
+                throw new BusinessException(ErrorCode.BUSINESS_RULE,
+                        "Meta blocked marketing to " + customer.getName() + " (" + customer.getMobileE164()
+                                + ") with error 131049. Wait until they reply on WhatsApp, then Start again.");
+            }
+        }
+    }
+
+    private String waitForMetaDelivery(String wamid, int seconds) {
+        if (!StringUtils.hasText(wamid)) return "UNKNOWN";
+        Instant deadline = Instant.now().plusSeconds(Math.max(1, seconds));
+        String last = "SENT";
+        while (Instant.now().isBefore(deadline)) {
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            Optional<Message> found = messages.findByWaMessageId(wamid);
+            if (found.isPresent()) {
+                Message m = found.get();
+                try {
+                    entityManager.refresh(m);
+                } catch (Exception ignored) {
+                    /* not managed in this persistence context */
+                }
+                last = Objects.toString(m.getDeliveryStatus(), "SENT").toUpperCase(Locale.ROOT);
+                if ("DELIVERED".equals(last) || "READ".equals(last) || "FAILED".equals(last)) {
+                    return last;
+                }
+            }
+        }
+        return last;
+    }
+
+    private String latestMetaError(String wamid) {
+        return messages.findByWaMessageId(wamid)
+                .map(m -> {
+                    String json = m.getMetaErrorsJson();
+                    if (StringUtils.hasText(json) && json.contains("131049")) {
+                        return "Meta 131049 — marketing template not delivered (engagement throttle).";
+                    }
+                    return StringUtils.hasText(json) ? json : "Template delivery FAILED";
+                })
+                .orElse("Template delivery FAILED");
+    }
+
     private void persistSendError(CampaignState state, Customer customer, String nodeId, Exception ex) {
         String msg = ex.getMessage() == null ? "send failed" : ex.getMessage();
         CampaignError err = new CampaignError();
@@ -1063,17 +1406,15 @@ public class CampaignFlowEngine {
         err.setRetryable(isTransientError(msg));
         err.setRetryCount(0);
         campaignErrors.save(err);
-        recipients.findFirstByTenantIdAndCustomerIdAndDeletedFalseOrderByCreatedDateDesc(
-                        state.getTenantId(), customer.getId())
+        recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(
+                        state.getTenantId(), state.getCampaignId(), customer.getId())
                 .ifPresent(r -> {
-                    if (state.getCampaignId().equals(r.getCampaignId())) {
-                        r.setStatus("FAILED");
-                        r.setErrorCode("FLOW_SEND_FAILED");
-                        r.setFailureReason(err.getErrorMessage());
-                        r.setFailedAt(Instant.now());
-                        r.setRetryCount(r.getRetryCount() + 1);
-                        recipients.save(r);
-                    }
+                    r.setStatus("FAILED");
+                    r.setErrorCode("FLOW_SEND_FAILED");
+                    r.setFailureReason(err.getErrorMessage());
+                    r.setFailedAt(Instant.now());
+                    r.setRetryCount(r.getRetryCount() + 1);
+                    recipients.save(r);
                 });
         log.warn("CAMPAIGN_EXECUTION campaign={} customer={} node={} event=SEND_FAILED error={}",
                 state.getCampaignId(), customer.getId(), nodeId, msg);
@@ -1162,14 +1503,24 @@ public class CampaignFlowEngine {
         return !"TEMPLATE".equalsIgnoreCase(type) && !"END".equalsIgnoreCase(type);
     }
 
-    private boolean hasOpenWhatsAppSession(UUID tenantId, Customer customer) {
+    private boolean hasOpenWhatsAppSession(UUID tenantId, Customer customer, CampaignState state) {
         if (Boolean.TRUE.equals(REPLY_DRIVEN_SEND.get()) || Boolean.TRUE.equals(FLOW_START_SEND.get())) {
             return true;
+        }
+        if (state != null && state.getCampaignId() != null) {
+            String st = state.getState() == null ? "" : state.getState().toUpperCase(Locale.ROOT);
+            if (!Set.of("COMPLETED", "FAILED", "CANCELLED").contains(st)) {
+                return true;
+            }
         }
         return conversations.findByTenantIdAndCustomerIdAndDeletedFalse(tenantId, customer.getId())
                 .map(conv -> {
                     Instant now = Instant.now();
                     if (conv.getWindowExpiresAt() != null && conv.getWindowExpiresAt().isAfter(now)) {
+                        return true;
+                    }
+                    if (conv.getLastMessageAt() != null
+                            && conv.getLastMessageAt().isAfter(now.minus(5, ChronoUnit.MINUTES))) {
                         return true;
                     }
                     return conv.getLastCustomerMessageAt() != null

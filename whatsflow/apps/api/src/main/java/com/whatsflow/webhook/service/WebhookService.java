@@ -26,12 +26,16 @@ import com.whatsflow.whatsapp.domain.WhatsAppAccount;
 import com.whatsflow.whatsapp.repository.WhatsAppAccountRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,6 +58,7 @@ public class WebhookService {
     private final UserAccountRepository users;
     private final CampaignFlowEngine flowEngine;
     private final ObjectMapper mapper;
+    private final WebhookInboundProcessor inboundProcessor;
 
     public WebhookService(WhatsAppProperties props, DemoProperties demo, WebhookEventRepository events,
                           MessageRepository messages, MessageStatusHistoryRepository statusHistory,
@@ -62,7 +67,7 @@ public class WebhookService {
                           FollowUpTaskRepository tasks, CustomerTimelineService timeline,
                           WhatsAppAccountRepository accounts, UserAccountRepository users,
                           CampaignFlowEngine flowEngine,
-                          ObjectMapper mapper) {
+                          ObjectMapper mapper, @Lazy WebhookInboundProcessor inboundProcessor) {
         this.props = props;
         this.demo = demo;
         this.events = events;
@@ -78,6 +83,7 @@ public class WebhookService {
         this.users = users;
         this.flowEngine = flowEngine;
         this.mapper = mapper;
+        this.inboundProcessor = inboundProcessor;
     }
 
     public boolean verify(String mode, String token, String challenge) {
@@ -107,36 +113,74 @@ public class WebhookService {
             JsonNode inboundMessages = value.path("messages");
             if (inboundMessages.isArray()) {
                 for (JsonNode m : inboundMessages) {
-                    processInbound(tenantId, m);
+                    inboundProcessor.process(tenantId, m);
                 }
             }
 
             event.setTenantId(tenantId);
             event.setProcessStatus("PROCESSED");
         } catch (Exception ex) {
-            log.warn("Webhook process error: {}", ex.getMessage());
+            log.warn("Webhook process error: {}", ex.getMessage(), ex);
             event.setProcessStatus("FAILED");
         }
         events.save(event);
     }
 
-    /** Demo/mock helper — simulate customer reply without Meta. */
+    /** Called inside REQUIRES_NEW transaction from {@link WebhookInboundProcessor}. */
+    public void processInboundMessage(UUID tenantId, JsonNode m) {
+        processInbound(tenantId, m);
+    }
+
+    /** Demo/mock helper — simulate customer text reply without Meta. */
     @Transactional
     public void simulateInboundReply(UUID tenantId, String mobile, String text) {
-        String rawDigits = mobile.replaceAll("\\D", "");
-        final String digits = rawDigits.length() == 10 ? "91" + rawDigits : rawDigits;
-        customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, digits)
-                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, "+" + digits))
-                .orElseThrow(() -> new IllegalArgumentException("Customer not found: " + mobile));
+        resolveExistingCustomer(tenantId, mobile);
+        String digits = normalizeDigits(mobile);
         com.fasterxml.jackson.databind.node.ObjectNode fake = mapper.createObjectNode();
         fake.put("from", digits);
         fake.put("id", "wamid.sim." + System.currentTimeMillis());
         fake.put("type", "text");
         fake.set("text", mapper.createObjectNode().put("body", text));
-        processInbound(tenantId, fake);
+        inboundProcessor.process(tenantId, fake);
+    }
+
+    /** Demo/mock helper — simulate WhatsApp interactive button tap without Meta. */
+    @Transactional
+    public void simulateInboundButtonReply(UUID tenantId, String mobile, String buttonId, String buttonTitle) {
+        resolveExistingCustomer(tenantId, mobile);
+        String digits = normalizeDigits(mobile);
+        com.fasterxml.jackson.databind.node.ObjectNode fake = mapper.createObjectNode();
+        fake.put("from", digits);
+        fake.put("id", "wamid.sim.btn." + System.currentTimeMillis());
+        fake.put("type", "interactive");
+        com.fasterxml.jackson.databind.node.ObjectNode reply = mapper.createObjectNode();
+        reply.put("id", buttonId);
+        reply.put("title", buttonTitle);
+        com.fasterxml.jackson.databind.node.ObjectNode interactive = mapper.createObjectNode();
+        interactive.put("type", "button_reply");
+        interactive.set("button_reply", reply);
+        fake.set("interactive", interactive);
+        inboundProcessor.process(tenantId, fake);
+    }
+
+    private Customer resolveExistingCustomer(UUID tenantId, String mobile) {
+        return resolveCustomer(tenantId, normalizeDigits(mobile))
+                .orElseThrow(() -> new IllegalArgumentException("Customer not found: " + mobile));
+    }
+
+    private static String normalizeDigits(String mobile) {
+        String rawDigits = mobile.replaceAll("\\D", "");
+        return rawDigits.length() == 10 ? "91" + rawDigits : rawDigits;
     }
 
     private UUID resolveTenant(String phoneNumberId) {
+        if (demo.isEnabled()) {
+            Optional<UUID> demoTenant = users.findByEmailIgnoreCaseAndDeletedFalse(demo.getEmail())
+                    .map(u -> u.getTenantId());
+            if (demoTenant.isPresent()) {
+                return demoTenant.get();
+            }
+        }
         if (phoneNumberId != null) {
             Optional<WhatsAppAccount> acc = accounts.findByPhoneNumberIdAndDeletedFalse(phoneNumberId);
             if (acc.isPresent()) {
@@ -174,6 +218,14 @@ public class WebhookService {
             }
             messages.save(m);
 
+            if (m.getCustomerId() != null) {
+                conversations.findByTenantIdAndCustomerIdAndDeletedFalse(m.getTenantId(), m.getCustomerId())
+                        .ifPresent(conv -> {
+                            conv.setLastMessageAt(Instant.now());
+                            conversations.save(conv);
+                        });
+            }
+
             MessageStatusHistory h = new MessageStatusHistory();
             h.setTenantId(m.getTenantId());
             h.setMessageId(m.getId());
@@ -191,6 +243,14 @@ public class WebhookService {
             if (m.getCustomerId() != null) {
                 timeline.record(m.getTenantId(), m.getCustomerId(), "MESSAGE_" + normalized, m.getId(),
                         "Message " + normalized + " (webhook)");
+            }
+
+            if (tenantId != null && ("DELIVERED".equals(normalized) || "READ".equals(normalized) || "FAILED".equals(normalized))) {
+                try {
+                    flowEngine.onOutboundMessageStatus(tenantId, m, normalized);
+                } catch (Exception ex) {
+                    log.warn("Campaign flow status hook failed wamid={}: {}", id, ex.getMessage());
+                }
             }
         });
     }
@@ -210,18 +270,16 @@ public class WebhookService {
             return; // idempotent
         }
 
-        String mobile = from.startsWith("+") ? from : "+" + from;
-        Customer customer = customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, mobile)
-                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, from))
-                .orElseGet(() -> {
-                    Customer c = new Customer();
-                    c.setTenantId(tenantId);
-                    c.setMobileE164(mobile);
-                    c.setName("WhatsApp " + from.substring(Math.max(0, from.length() - 4)));
-                    c.setOptedIn(true);
-                    c.setAttributesJson("{\"source\":\"webhook\",\"tag\":\"INBOUND\"}");
-                    return customers.save(c);
-                });
+        Customer customer = resolveCustomer(tenantId, from).orElseGet(() -> {
+            String mobile = from.startsWith("+") ? from : "+" + normalizeDigits(from);
+            Customer c = new Customer();
+            c.setTenantId(tenantId);
+            c.setMobileE164(mobile);
+            c.setName("WhatsApp " + from.substring(Math.max(0, from.length() - 4)));
+            c.setOptedIn(true);
+            c.setAttributesJson("{\"source\":\"webhook\",\"tag\":\"INBOUND\"}");
+            return customers.save(c);
+        });
 
         Conversation conv = conversations.findByTenantIdAndCustomerIdAndDeletedFalse(tenantId, customer.getId())
                 .orElseGet(() -> {
@@ -245,6 +303,7 @@ public class WebhookService {
 
         conv.setLastMessagePreview(body.length() > 200 ? body.substring(0, 200) : body);
         Instant now = Instant.now();
+        conv.setLastMessageAt(now);
         conv.setLastCustomerMessageAt(now);
         conv.setWindowExpiresAt(now.plus(24, ChronoUnit.HOURS));
         conv.setUnreadCount(conv.getUnreadCount() + 1);
@@ -265,6 +324,7 @@ public class WebhookService {
 
         // Interactive campaign flow takes priority over keyword promo automation
         boolean flowHandled = flowEngine.handleInboundReply(tenantId, customer, body, wamid, inbound.getId());
+        log.info("WEBHOOK_INBOUND from={} body={} customerId={} flowHandled={}", from, body, customer.getId(), flowHandled);
         if (flowHandled) {
             return;
         }
@@ -320,11 +380,35 @@ public class WebhookService {
     }
 
     private String mergeTag(String json, String tag) {
-        if (json == null || json.isBlank()) {
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> map = (json == null || json.isBlank())
+                    ? new java.util.LinkedHashMap<>()
+                    : mapper.readValue(json, Map.class);
+            Object existing = map.get("tag");
+            if (existing instanceof String s && s.contains(tag)) {
+                return json;
+            }
+            map.put("tag", tag);
+            return mapper.writeValueAsString(map);
+        } catch (Exception ex) {
             return "{\"tag\":\"" + tag + "\"}";
         }
-        if (json.contains(tag)) return json;
-        return json.replace("}", ",\"tag\":\"" + tag + "\"}");
+    }
+
+    private Optional<Customer> resolveCustomer(UUID tenantId, String from) {
+        String digits = normalizeDigits(from);
+        for (String candidate : List.of(
+                from.startsWith("+") ? from : "+" + digits,
+                "+" + digits,
+                digits,
+                from)) {
+            Optional<Customer> found = customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, candidate);
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        return Optional.empty();
     }
 
     private String extractBody(JsonNode m, String type) {
@@ -333,7 +417,11 @@ public class WebhookService {
             case "button" -> m.path("button").path("text").asText(m.path("button").path("payload").asText(null));
             case "interactive" -> {
                 JsonNode button = m.path("interactive").path("button_reply");
-                if (!button.isMissingNode()) yield button.path("title").asText(null);
+                if (!button.isMissingNode()) {
+                    String title = button.path("title").asText("");
+                    String id = button.path("id").asText("");
+                    yield StringUtils.hasText(title) ? title : (StringUtils.hasText(id) ? id : null);
+                }
                 JsonNode list = m.path("interactive").path("list_reply");
                 if (!list.isMissingNode()) yield list.path("title").asText(null);
                 yield null;

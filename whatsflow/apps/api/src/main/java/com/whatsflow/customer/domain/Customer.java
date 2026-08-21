@@ -16,6 +16,6 @@ public class Customer extends TenantEntity {
     private String email;
     @Column(name = "opted_in", nullable = false) private boolean optedIn = true;
     @Column(nullable = false) private boolean blacklisted = false;
-    @Column(name = "attributes_json") private String attributesJson;
+    @Column(name = "attributes_json", columnDefinition = "TEXT") private String attributesJson;
 
 }

@@ -153,6 +153,11 @@ public class MetaCloudProvider implements WhatsAppProvider {
     }
 
     @SuppressWarnings("unchecked")
+    public Map<String, Object> listMessageTemplates(Credentials creds, String wabaId) {
+        return get(creds, wabaId + "/message_templates?fields=name,status,category,language,components&limit=80");
+    }
+
+    @SuppressWarnings("unchecked")
     private Map<String, Object> postMessages(String phoneNumberId, String accessToken, Map<String, Object> payload) {
         log.info("Meta send to={} type={}", payload.get("to"), payload.get("type"));
         return postJson(new Credentials(phoneNumberId, accessToken), phoneNumberId + "/messages", payload);

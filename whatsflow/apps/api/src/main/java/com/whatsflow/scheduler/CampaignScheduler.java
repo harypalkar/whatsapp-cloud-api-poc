@@ -79,11 +79,10 @@ public class CampaignScheduler {
         execution.processAllQueued(25);
     }
 
-    @Scheduled(fixedDelayString = "${whatsflow.campaign.flow-worker-delay-ms:10000}")
+    @Scheduled(fixedDelayString = "${whatsflow.campaign.flow-worker-delay-ms:5000}")
     public void processQueuedFlowCampaigns() {
-        if (!workerProps.isAutoSendEnabled()) {
-            return;
-        }
+        // Always drain QUEUED flow states so Start (processNow) leftovers still send
+        // even when launch auto-send is off.
         flowEngine.processQueuedFlowStates(25);
     }
 

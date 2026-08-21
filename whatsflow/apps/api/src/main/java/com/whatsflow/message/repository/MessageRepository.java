@@ -10,5 +10,8 @@ import java.util.UUID;
 
 public interface MessageRepository extends JpaRepository<Message, UUID> {
     Page<Message> findByTenantIdAndConversationIdAndDeletedFalseOrderByCreatedDateAsc(UUID tenantId, UUID conversationId, Pageable pageable);
+    Page<Message> findByTenantIdAndConversationIdAndDeletedFalseOrderByCreatedDateDesc(UUID tenantId, UUID conversationId, Pageable pageable);
+    Page<Message> findByTenantIdAndCustomerIdAndDirectionAndDeletedFalseOrderByCreatedDateDesc(
+            UUID tenantId, UUID customerId, String direction, Pageable pageable);
     Optional<Message> findByWaMessageId(String waMessageId);
 }

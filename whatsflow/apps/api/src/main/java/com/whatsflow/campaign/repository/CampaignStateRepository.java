@@ -31,7 +31,14 @@ public interface CampaignStateRepository extends JpaRepository<CampaignState, UU
     Optional<CampaignState> findFirstByTenantIdAndCustomerIdAndStateInAndDeletedFalseOrderByLastActivityAtDesc(
             UUID tenantId, UUID customerId, List<String> states);
 
-    Optional<CampaignState> findByIdAndTenantIdAndDeletedFalse(UUID id, UUID tenantId);
+    List<CampaignState> findByTenantIdAndCustomerIdAndStateAndDeletedFalseOrderByLastActivityAtDesc(
+            UUID tenantId, UUID customerId, String state);
+
+    Optional<CampaignState> findFirstByTenantIdAndLastProviderMessageIdAndStateAndDeletedFalse(
+            UUID tenantId, String lastProviderMessageId, String state);
+
+    List<CampaignState> findTop20ByStateAndLastActivityAtBeforeAndDeletedFalseOrderByLastActivityAtAsc(
+            String state, Instant before);
 
     long countByTenantIdAndCampaignIdAndInterestIgnoreCaseAndDeletedFalse(UUID tenantId, UUID campaignId, String interest);
 
