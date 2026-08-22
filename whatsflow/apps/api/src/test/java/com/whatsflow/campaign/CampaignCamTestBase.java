@@ -107,6 +107,14 @@ public abstract class CampaignCamTestBase {
         c.setOptedIn(optedIn);
         c.setBlacklisted(blacklist);
         c.setAttributesJson("{\"tag\":\"" + tag + "\",\"group\":\"CAM\"}");
+        if (!optedIn) {
+            c.setMarketingEligibility("OPTED_OUT");
+        } else if ("Harish".equals(name) || "Amit".equals(name) || "VipUser".equals(name)) {
+            c.setMarketingEligibility("ELIGIBLE");
+            c.setLastEngagementAt(java.time.Instant.now());
+        } else {
+            c.setMarketingEligibility("WAITING_FOR_ENGAGEMENT");
+        }
         return customers.save(c);
     }
 

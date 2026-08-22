@@ -31,6 +31,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @RestController
@@ -114,7 +115,8 @@ public class DemoController {
                 .orElse(null);
 
         Map<String, Object> out = new LinkedHashMap<>(sendReadiness.readiness());
-        out.put("senderDisplay", "+91 95126 18333");
+        out.put("senderDisplay", "Altitude Labs");
+        out.put("senderPhone", "+91 95126 18333");
         out.put("senderPhoneNumberId", whatsApp.getPhoneNumberId());
         out.put("targetMobile", "+" + target);
         out.put("targetMobileDigits", target);
@@ -145,7 +147,7 @@ public class DemoController {
         out.put("checklist", List.of(
                 "Meta Developer Console -> WhatsApp -> API Setup -> add test number exactly as +" + target,
                 "On phone: open WhatsApp -> Updates tab (business templates often land here)",
-                "Search chat: 9512618333 or Altitude Labs (sender +91 95126 18333)",
+                "Search chat: Altitude Labs (team number +91 95126 18333 is the channel only)",
                 "Confirm this SIM is +" + target + " — if your number is different, add it in Meta and as campaign recipient",
                 "Restart backend after changing WHATSAPP_TOKEN in .env",
                 "Keep ngrok running for button taps after Welcome"));
@@ -211,6 +213,22 @@ public class DemoController {
         result.put("target", "Harish");
         result.put("mobile", props.resolveCustomer1());
         return ApiResponse.ok(result, "Template sent to Harish via Meta");
+    }
+
+    /** Same Altitude campaign send as Harish/Amit, to Bharat. Skips if still Meta-blocked (131049). */
+    @PostMapping("/whatsapp/send-bharat")
+    public ApiResponse<Map<String, Object>> sendBharat(@RequestBody(required = false) Map<String, String> body) {
+        requireDemo();
+        boolean confirmReal = body == null || Boolean.parseBoolean(body.getOrDefault("confirmReal", "true"));
+        sendReadiness.assertCanDeliverToPhone(confirmReal);
+        String mobile = StringUtils.hasText(props.resolveCustomer3()) ? props.resolveCustomer3() : "917718884343";
+        Map<String, Object> result = promoService.sendCampaignToMobile(mobile, "Bharat", true);
+        result.put("target", "Bharat");
+        result.put("mobile", mobile);
+        String status = Objects.toString(result.get("status"), "");
+        return ApiResponse.ok(result, "SKIPPED".equalsIgnoreCase(status)
+                ? "Bharat skipped — still restricted by Meta 131049"
+                : "Altitude Labs campaign sent to Bharat via Meta");
     }
 
     @PostMapping("/whatsapp/simulate-reply")

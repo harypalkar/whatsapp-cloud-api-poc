@@ -14,4 +14,6 @@ public interface MessageRepository extends JpaRepository<Message, UUID> {
     Page<Message> findByTenantIdAndCustomerIdAndDirectionAndDeletedFalseOrderByCreatedDateDesc(
             UUID tenantId, UUID customerId, String direction, Pageable pageable);
     Optional<Message> findByWaMessageId(String waMessageId);
+    Optional<Message> findFirstByTenantIdAndConversationIdAndDeletedFalseOrderByCreatedDateDesc(
+            UUID tenantId, UUID conversationId);
 }

@@ -8,6 +8,7 @@ import com.whatsflow.crm.service.CustomerTimelineService;
 import com.whatsflow.customer.dto.CustomerRequest;
 import com.whatsflow.customer.dto.CustomerResponse;
 import com.whatsflow.customer.service.CustomerService;
+import com.whatsflow.customer.service.MarketingEligibilityService;
 import com.whatsflow.tenant.TenantContext;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,15 +24,45 @@ import java.util.UUID;
 public class CustomerController {
     private final CustomerService service;
     private final CustomerTimelineService timeline;
+    private final MarketingEligibilityService eligibility;
 
-    public CustomerController(CustomerService service, CustomerTimelineService timeline) {
+    public CustomerController(CustomerService service, CustomerTimelineService timeline,
+                              MarketingEligibilityService eligibility) {
         this.service = service;
         this.timeline = timeline;
+        this.eligibility = eligibility;
     }
 
     @GetMapping
-    public ApiResponse<PageResponse<CustomerResponse>> list(@RequestParam(required = false) String q, Pageable pageable) {
-        return ApiResponse.ok(service.list(q, pageable));
+    public ApiResponse<PageResponse<CustomerResponse>> list(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String eligibility,
+            Pageable pageable) {
+        return ApiResponse.ok(service.list(q, eligibility, pageable));
+    }
+
+    @GetMapping("/eligibility/summary")
+    public ApiResponse<java.util.Map<String, Object>> eligibilitySummary() {
+        return ApiResponse.ok(eligibility.tenantSummary());
+    }
+
+    @GetMapping("/{id}/marketing-eligibility")
+    public ApiResponse<java.util.Map<String, Object>> marketingEligibility(@PathVariable UUID id) {
+        service.get(id);
+        return ApiResponse.ok(eligibility.snapshot(id));
+    }
+
+    @PostMapping("/{id}/marketing-eligibility/check")
+    public ApiResponse<java.util.Map<String, Object>> checkMarketingEligibility(@PathVariable UUID id) {
+        service.get(id);
+        return ApiResponse.ok(eligibility.check(id));
+    }
+
+    @GetMapping("/{id}/marketing-eligibility/history")
+    public ApiResponse<java.util.List<com.whatsflow.customer.domain.CustomerMarketingEligibilityHistory>> marketingHistory(
+            @PathVariable UUID id) {
+        service.get(id);
+        return ApiResponse.ok(eligibility.history(id));
     }
     @PostMapping
     public ApiResponse<CustomerResponse> create(@Valid @RequestBody CustomerRequest req) {

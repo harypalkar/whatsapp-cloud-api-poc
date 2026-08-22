@@ -12,6 +12,7 @@ import com.whatsflow.conversation.domain.Conversation;
 import com.whatsflow.conversation.repository.ConversationRepository;
 import com.whatsflow.customer.domain.Customer;
 import com.whatsflow.customer.repository.CustomerRepository;
+import com.whatsflow.customer.service.MarketingEligibilityService;
 import com.whatsflow.demo.config.DemoProperties;
 import com.whatsflow.forms.domain.FormDefinition;
 import com.whatsflow.forms.repository.FormRepository;
@@ -67,13 +68,15 @@ public class DemoSeedService implements ApplicationRunner {
     private final PasswordEncoder encoder;
     private final AesGcmEncryptor encryptor;
     private final WhatsAppProperties whatsAppProps;
+    private final MarketingEligibilityService eligibility;
 
     public DemoSeedService(DemoProperties demo, CompanyRepository companies, UserAccountRepository users,
                            RoleRepository roles, CustomerRepository customers, CampaignRepository campaigns,
                            PromoCodeRepository promoCodes,
                            ConversationRepository conversations, MessageRepository messages, FormRepository forms,
                            WhatsAppAccountRepository whatsAppAccounts, PasswordEncoder encoder,
-                           AesGcmEncryptor encryptor, WhatsAppProperties whatsAppProps) {
+                           AesGcmEncryptor encryptor, WhatsAppProperties whatsAppProps,
+                           MarketingEligibilityService eligibility) {
         this.demo = demo;
         this.companies = companies;
         this.users = users;
@@ -88,6 +91,7 @@ public class DemoSeedService implements ApplicationRunner {
         this.encoder = encoder;
         this.encryptor = encryptor;
         this.whatsAppProps = whatsAppProps;
+        this.eligibility = eligibility;
     }
 
     @Override
@@ -146,15 +150,50 @@ public class DemoSeedService implements ApplicationRunner {
         }
         log.info("Pruned dummy audience: customersRemoved={}, campaignsRemoved={}, keptMobiles={}",
                 removed, campRemoved, allowed);
+        pruneOrphanConversations(tenantId, allowed);
+    }
+
+    private void pruneOrphanConversations(UUID tenantId, Set<String> allowed) {
+        List<Conversation> convs = conversations
+                .findByTenantIdAndDeletedFalseOrderByLastMessageAtDescModifiedDateDesc(
+                        tenantId, PageRequest.of(0, 5000))
+                .getContent();
+        int removed = 0;
+        for (Conversation conv : convs) {
+            Customer owner = customers.findById(conv.getCustomerId()).orElse(null);
+            String digits = owner == null || owner.getMobileE164() == null
+                    ? ""
+                    : owner.getMobileE164().replaceAll("\\D", "");
+            boolean keep = owner != null && !owner.isDeleted() && allowed.stream().anyMatch(a -> {
+                String tail = a.length() >= 10 ? a.substring(a.length() - 10) : a;
+                return a.equals(digits) || digits.endsWith(tail);
+            });
+            if (!keep) {
+                conv.setDeleted(true);
+                conversations.save(conv);
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            log.info("Pruned dummy inbox threads: conversationsRemoved={}", removed);
+        }
     }
 
     private void ensureRealCustomers(UUID tenantId) {
-        upsertReal(tenantId, demo.resolveCustomer1(), "Harish", "harish@demo.whatsflow.ai");
+        bootstrapEligibility(upsertReal(tenantId, demo.resolveCustomer1(), "Harish", "harish@demo.whatsflow.ai"));
         if (demo.resolveCustomer2() != null) {
-            upsertReal(tenantId, demo.resolveCustomer2(), "Amit", "amit@demo.whatsflow.ai");
+            bootstrapEligibility(upsertReal(tenantId, demo.resolveCustomer2(), "Amit", "amit@demo.whatsflow.ai"));
         }
         if (demo.resolveCustomer3() != null) {
-            upsertReal(tenantId, demo.resolveCustomer3(), "Bharat", "bharat@demo.whatsflow.ai");
+            bootstrapEligibility(upsertReal(tenantId, demo.resolveCustomer3(), "Bharat", "bharat@demo.whatsflow.ai"));
+        }
+    }
+
+    private void bootstrapEligibility(Customer customer) {
+        try {
+            eligibility.bootstrapFromMessages(customer);
+        } catch (Exception ex) {
+            log.warn("Eligibility bootstrap skipped for {}: {}", customer.getName(), ex.getMessage());
         }
     }
 
@@ -163,7 +202,7 @@ public class DemoSeedService implements ApplicationRunner {
         return customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, e164)
                 .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, digits))
                 .map(c -> {
-                    if (c.getName() == null || c.getName().isBlank()) {
+                    if (!name.equals(c.getName())) {
                         c.setName(name);
                         customers.save(c);
                     }
@@ -268,6 +307,7 @@ public class DemoSeedService implements ApplicationRunner {
             conv.setStatus("OPEN");
             conv.setUnreadCount(0);
             conv.setLastMessagePreview("Ready for Altitude Higher Level flow");
+            conv.setLastMessageAt(Instant.now().minus(i, ChronoUnit.MINUTES));
             conv.setLastCustomerMessageAt(Instant.now().minus(i, ChronoUnit.HOURS));
             conv.setWindowExpiresAt(Instant.now().plus(20, ChronoUnit.HOURS));
             conversations.save(conv);
@@ -295,5 +335,6 @@ public class DemoSeedService implements ApplicationRunner {
         forms.save(form);
 
         log.info("Demo seed complete: tenant={}, realCustomers={}, campaigns=1", tenantId, real.size());
+        real.forEach(this::bootstrapEligibility);
     }
 }

@@ -10,6 +10,7 @@ import com.whatsflow.tenant.TenantContext;
 import com.whatsflow.whatsapp.repository.WhatsAppAccountRepository;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.util.*;
@@ -89,17 +90,21 @@ public class DemoCatalogService {
 
     private Map<String, Object> whatsapp(UUID tenantId) {
         return whatsAppAccounts.findByTenantIdAndDeletedFalse(tenantId)
-                .map(a -> Map.<String, Object>of(
-                        "status", a.getStatus(),
-                        "displayPhone", Objects.toString(a.getDisplayPhone(), ""),
-                        "phoneNumberId", a.getPhoneNumberId(),
-                        "wabaId", Objects.toString(a.getWabaId(), ""),
-                        "businessId", Objects.toString(a.getBusinessId(), ""),
-                        "verifiedName", Objects.toString(a.getVerifiedName(), ""),
-                        "webhookVerifyToken", Objects.toString(a.getWebhookVerifyToken(), ""),
-                        "accessTokenMasked", "••••••••demo-token",
-                        "connected", "CONNECTED".equalsIgnoreCase(a.getStatus())
-                ))
+                .map(a -> {
+                    Map<String, Object> wa = new LinkedHashMap<>();
+                    wa.put("status", a.getStatus());
+                    wa.put("senderName", "Altitude Labs");
+                    wa.put("displayPhone", Objects.toString(a.getDisplayPhone(), "+91 95126 18333"));
+                    wa.put("phoneNumberId", a.getPhoneNumberId());
+                    wa.put("wabaId", Objects.toString(a.getWabaId(), ""));
+                    wa.put("businessId", Objects.toString(a.getBusinessId(), ""));
+                    wa.put("verifiedName", StringUtils.hasText(a.getVerifiedName()) ? a.getVerifiedName() : "Altitude Labs");
+                    wa.put("nameStatus", Objects.toString(a.getNameStatus(), ""));
+                    wa.put("webhookVerifyToken", Objects.toString(a.getWebhookVerifyToken(), ""));
+                    wa.put("accessTokenMasked", "••••••••demo-token");
+                    wa.put("connected", "CONNECTED".equalsIgnoreCase(a.getStatus()));
+                    return wa;
+                })
                 .orElse(Map.of("status", "DISCONNECTED", "connected", false));
     }
 

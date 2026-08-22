@@ -22,6 +22,7 @@
       >
         <div class="row">
           <strong>{{ customerName(c) }}</strong>
+          <span class="time">{{ c.lastMessageAt || c.modifiedDate || c.createdDate | date:'dd MMM, h:mm a' }}</span>
           <span class="unread" *ngIf="c.unreadCount">{{ c.unreadCount }}</span>
         </div>
         <p>{{ c.lastMessagePreview || 'No messages' }}</p>
@@ -61,7 +62,7 @@
               </div>
             </div>
             <p>{{ m.body }}</p>
-            <small *ngIf="!m.note">{{ statusLabel(m.deliveryStatus) }}</small>
+            <small *ngIf="!m.note">{{ (m.sentAt || m.createdDate) | date:'dd MMM, h:mm a' }} · {{ statusLabel(m.deliveryStatus) }}</small>
             <small *ngIf="m.note">Internal note · {{ agent }}</small>
           </div>
           <div class="typing" *ngIf="typing()">

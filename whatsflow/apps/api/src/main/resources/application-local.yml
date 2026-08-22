@@ -42,6 +42,9 @@ whatsapp:
   api-version: ${WHATSAPP_API_VERSION:v23.0}
 
 whatsflow:
+  marketing:
+    reevaluation-hours: 24
+    waiting-risk-policy: ATTEMPT_ONCE
   campaign:
     auto-send-enabled: false
   whatsapp-test:

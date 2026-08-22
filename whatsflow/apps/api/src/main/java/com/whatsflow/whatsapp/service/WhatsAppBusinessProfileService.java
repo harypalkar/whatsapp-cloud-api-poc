@@ -23,6 +23,8 @@ import java.util.*;
 public class WhatsAppBusinessProfileService {
     private static final Logger log = LoggerFactory.getLogger(WhatsAppBusinessProfileService.class);
     private static final String EXPECTED_DISPLAY_NAME = "Altitude Labs";
+    private static final String DEFAULT_ABOUT = "Altitude Labs — nutrition for strength, energy, and focus.";
+    private static final String DISPLAY_PHONE = "+91 95126 18333";
 
     private final WhatsAppAccountRepository accounts;
     private final ObjectProvider<MetaCloudProvider> metaProvider;
@@ -40,27 +42,25 @@ public class WhatsAppBusinessProfileService {
         this.mapper = mapper;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Map<String, Object> senderProfileCard() {
         UUID tenantId = TenantContext.requireTenantId();
         WhatsAppAccount account = requireAccount(tenantId);
-        if ("meta".equalsIgnoreCase(whatsApp.getProvider()) && StringUtils.hasText(whatsApp.getAccessToken())) {
-            try {
-                MetaCloudProvider meta = meta();
-                Map<String, Object> phone = meta.getPhoneNumberDetails(credentials());
-                if (phone.get("verified_name") != null) {
-                    account.setVerifiedName(String.valueOf(phone.get("verified_name")));
+        Instant synced = account.getProfileSyncedAt();
+        boolean stale = synced == null || synced.isBefore(Instant.now().minusSeconds(300));
+        if (stale) {
+            refreshFromMeta(account, false);
+            if ("meta".equalsIgnoreCase(whatsApp.getProvider()) && StringUtils.hasText(whatsApp.getAccessToken())) {
+                try {
+                    pushDefaultAboutIfMissing(account, meta());
+                } catch (Exception ex) {
+                    log.debug("Default about push skipped: {}", ex.getMessage());
                 }
-                if (phone.get("display_phone_number") != null) {
-                    account.setDisplayPhone(String.valueOf(phone.get("display_phone_number")));
-                }
-            } catch (Exception ex) {
-                log.debug("Live profile name lookup failed: {}", ex.getMessage());
             }
+            account.setProfileSyncedAt(Instant.now());
         }
-        if (!StringUtils.hasText(account.getVerifiedName())) {
-            account.setVerifiedName(demo.getCompanyName());
-        }
+        ensureBrandIdentity(account);
+        accounts.save(account);
         return toCard(account, false);
     }
 
@@ -81,32 +81,15 @@ public class WhatsAppBusinessProfileService {
         WhatsAppAccount account = requireAccount(tenantId);
         syncAccountFromEnv(account);
 
-        Map<String, Object> phone = Map.of();
-        try {
-            phone = meta.getPhoneNumberDetails(credentials());
-            if (phone.get("verified_name") != null) {
-                account.setVerifiedName(String.valueOf(phone.get("verified_name")));
-            }
-            if (phone.get("display_phone_number") != null) {
-                account.setDisplayPhone(String.valueOf(phone.get("display_phone_number")));
-            }
-        } catch (Exception ex) {
-            log.warn("Meta phone details sync failed: {}", ex.getMessage());
-        }
-
-        Map<String, Object> profile = Map.of();
-        try {
-            profile = meta.getBusinessProfile(credentials());
-            applyProfileData(account, profile);
-        } catch (Exception ex) {
-            log.warn("Meta business profile sync failed: {}", ex.getMessage());
-        }
+        Map<String, Object> metaSnapshot = refreshFromMeta(account, true);
+        ensureBrandIdentity(account);
+        pushDefaultAboutIfMissing(account, meta);
         account.setProfileSyncedAt(Instant.now());
         accounts.save(account);
 
         Map<String, Object> out = toCard(account, true);
-        out.put("phoneDetails", phone);
-        out.put("profileRaw", profile);
+        out.put("phoneDetails", metaSnapshot.get("phoneDetails"));
+        out.put("profileRaw", metaSnapshot.get("profileRaw"));
         return out;
     }
 
@@ -132,7 +115,7 @@ public class WhatsAppBusinessProfileService {
             payload.put("profile_picture_handle", body.get("profilePictureHandle").trim());
         }
 
-        Map<String, Object> result = meta.updateBusinessProfile(credentials(), payload);
+        meta.updateBusinessProfile(credentials(), payload);
         return syncFromMeta();
     }
 
@@ -145,7 +128,9 @@ public class WhatsAppBusinessProfileService {
             account.setWabaId(whatsApp.getBusinessAccountId());
         }
         if (!StringUtils.hasText(account.getDisplayPhone())) {
-            account.setDisplayPhone("+91 9512618333");
+            account.setDisplayPhone(DISPLAY_PHONE);
+        } else {
+            account.setDisplayPhone(formatDisplayPhone(account.getDisplayPhone()));
         }
         accounts.save(account);
     }
@@ -182,14 +167,15 @@ public class WhatsAppBusinessProfileService {
             WhatsAppAccount a = new WhatsAppAccount();
             a.setTenantId(tenantId);
             a.setPhoneNumberId(StringUtils.hasText(whatsApp.getPhoneNumberId()) ? whatsApp.getPhoneNumberId() : "unset");
-            a.setDisplayPhone("+91 9512618333");
-            a.setVerifiedName(demo.getCompanyName());
+            a.setDisplayPhone(DISPLAY_PHONE);
+            a.setVerifiedName(EXPECTED_DISPLAY_NAME);
             a.setStatus("ACTIVE");
             return accounts.save(a);
         });
     }
 
     private void applyProfileData(WhatsAppAccount account, Map<String, Object> profile) {
+        if (profile == null || profile.isEmpty()) return;
         Object dataObj = profile.get("data");
         if (!(dataObj instanceof List<?> list) || list.isEmpty()) return;
         if (!(list.get(0) instanceof Map<?, ?> row)) return;
@@ -212,22 +198,128 @@ public class WhatsAppBusinessProfileService {
         }
     }
 
-    private Map<String, Object> toCard(WhatsAppAccount account, boolean synced) {
+    private Map<String, Object> refreshFromMeta(WhatsAppAccount account, boolean throwOnPhoneError) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("phoneDetails", Map.of());
+        snapshot.put("profileRaw", Map.of());
+        if (!"meta".equalsIgnoreCase(whatsApp.getProvider()) || !StringUtils.hasText(whatsApp.getAccessToken())) {
+            return snapshot;
+        }
+        MetaCloudProvider meta;
+        try {
+            meta = meta();
+        } catch (Exception ex) {
+            if (throwOnPhoneError) {
+                throw ex;
+            }
+            log.debug("Meta provider unavailable: {}", ex.getMessage());
+            return snapshot;
+        }
+        try {
+            Map<String, Object> phone = meta.getPhoneNumberDetails(credentials());
+            applyPhoneDetails(account, phone);
+            snapshot.put("phoneDetails", phone);
+        } catch (Exception ex) {
+            log.warn("Meta phone details lookup failed: {}", ex.getMessage());
+            if (throwOnPhoneError) {
+                throw ex;
+            }
+        }
+        try {
+            Map<String, Object> profile = meta.getBusinessProfile(credentials());
+            applyProfileData(account, profile);
+            snapshot.put("profileRaw", profile);
+        } catch (Exception ex) {
+            log.warn("Meta business profile lookup failed: {}", ex.getMessage());
+        }
+        return snapshot;
+    }
+
+    private void applyPhoneDetails(WhatsAppAccount account, Map<String, Object> phone) {
+        if (phone == null || phone.isEmpty()) {
+            return;
+        }
+        if (phone.get("verified_name") != null) {
+            account.setVerifiedName(String.valueOf(phone.get("verified_name")));
+        }
+        if (phone.get("display_phone_number") != null) {
+            account.setDisplayPhone(formatDisplayPhone(String.valueOf(phone.get("display_phone_number"))));
+        }
+        if (phone.get("name_status") != null) {
+            account.setNameStatus(String.valueOf(phone.get("name_status")));
+        }
+    }
+
+    private void ensureBrandIdentity(WhatsAppAccount account) {
+        if (!StringUtils.hasText(account.getVerifiedName())) {
+            String company = demo.getCompanyName();
+            account.setVerifiedName(StringUtils.hasText(company) ? company : EXPECTED_DISPLAY_NAME);
+        }
+        account.setDisplayPhone(formatDisplayPhone(account.getDisplayPhone()));
+    }
+
+    private void pushDefaultAboutIfMissing(WhatsAppAccount account, MetaCloudProvider meta) {
+        if (StringUtils.hasText(account.getProfileAbout())) {
+            return;
+        }
+        account.setProfileAbout(DEFAULT_ABOUT);
+        if (account.getProfileVertical() == null || account.getProfileVertical().isBlank()) {
+            account.setProfileVertical("HEALTH");
+        }
+        try {
+            meta.updateBusinessProfile(credentials(), Map.of(
+                    "messaging_product", "whatsapp",
+                    "about", DEFAULT_ABOUT,
+                    "vertical", "HEALTH"
+            ));
+        } catch (Exception ex) {
+            log.warn("Meta about update failed: {}", ex.getMessage());
+        }
+    }
+
+    private boolean isDisplayNameApproved(WhatsAppAccount account) {
         String verified = Objects.toString(account.getVerifiedName(), "");
-        boolean nameApproved = verified.equalsIgnoreCase(EXPECTED_DISPLAY_NAME);
+        if (!verified.equalsIgnoreCase(EXPECTED_DISPLAY_NAME)) {
+            return false;
+        }
+        String status = Objects.toString(account.getNameStatus(), "").trim().toUpperCase(Locale.ROOT);
+        if (status.isEmpty()) {
+            return true;
+        }
+        return status.equals("APPROVED") || status.equals("AVAILABLE_WITHOUT_REVIEW");
+    }
+
+    private static String formatDisplayPhone(String raw) {
+        String digits = raw == null ? "" : raw.replaceAll("\\D", "");
+        if (digits.isEmpty() || digits.endsWith("9512618333")) {
+            return DISPLAY_PHONE;
+        }
+        if (digits.length() == 12 && digits.startsWith("91")) {
+            return "+91 " + digits.substring(2, 7) + " " + digits.substring(7);
+        }
+        if (digits.length() == 10) {
+            return "+91 " + digits.substring(0, 5) + " " + digits.substring(5);
+        }
+        return StringUtils.hasText(raw) ? raw.trim() : DISPLAY_PHONE;
+    }
+
+    private Map<String, Object> toCard(WhatsAppAccount account, boolean synced) {
+        String verified = Objects.toString(account.getVerifiedName(), EXPECTED_DISPLAY_NAME);
+        boolean nameApproved = isDisplayNameApproved(account);
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("senderName", EXPECTED_DISPLAY_NAME);
         out.put("brandName", EXPECTED_DISPLAY_NAME);
-        out.put("displayName", verified);
+        out.put("displayName", StringUtils.hasText(verified) ? verified : EXPECTED_DISPLAY_NAME);
+        out.put("nameStatus", Objects.toString(account.getNameStatus(), ""));
         out.put("displayNameApproved", nameApproved);
         out.put("displayNameWarning", nameApproved ? null :
-                "WhatsApp shows the phone number until Meta approves display name \"Altitude Labs\" in Business Manager → WhatsApp Manager → Phone numbers → Display name.");
+                "WhatsApp shows the team number as sender until Meta approves display name \"Altitude Labs\". Relayvo always sends as Altitude Labs; Meta is the final display authority.");
         out.put("metaConsoleSteps", List.of(
-                "Meta Business Suite → Settings → WhatsApp accounts → select your number",
-                "Business profile → Display name → set to \"Altitude Labs\" and submit for review",
-                "Upload logo under Business profile → Profile photo",
-                "Wait for Meta approval (can take 24–72 hours)"
+                "Meta Business Suite → WhatsApp Manager → Phone numbers → Display name → \"Altitude Labs\"",
+                "Confirm name_status is APPROVED or AVAILABLE_WITHOUT_REVIEW",
+                "Business profile → About and Profile photo so customers see Altitude Labs"
         ));
-        out.put("about", Objects.toString(account.getProfileAbout(), ""));
+        out.put("about", StringUtils.hasText(account.getProfileAbout()) ? account.getProfileAbout() : DEFAULT_ABOUT);
         out.put("description", Objects.toString(account.getProfileDescription(), ""));
         out.put("email", Objects.toString(account.getProfileEmail(), ""));
         out.put("websites", account.getProfileWebsitesJson());
@@ -236,7 +328,6 @@ public class WhatsAppBusinessProfileService {
         out.put("profilePictureUrl", Objects.toString(account.getProfilePictureUrl(), ""));
         out.put("logoStatus", StringUtils.hasText(account.getProfilePictureUrl()) ? "SYNCED" : "NOT_SET");
         out.put("phoneNumberId", account.getPhoneNumberId());
-        out.put("phoneNumber", Objects.toString(account.getDisplayPhone(), "+91 9512618333"));
         out.put("provider", whatsApp.getProvider());
         out.put("profileSyncedAt", account.getProfileSyncedAt());
         out.put("synced", synced);

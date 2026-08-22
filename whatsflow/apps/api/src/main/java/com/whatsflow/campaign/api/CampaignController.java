@@ -159,6 +159,26 @@ public class CampaignController {
         return ApiResponse.ok(flowEngine.flowAnalytics(id));
     }
 
+    @GetMapping("/{id}/eligibility")
+    public ApiResponse<Map<String, Object>> campaignEligibility(@PathVariable UUID id) {
+        return ApiResponse.ok(flowEngine.campaignEligibility(id));
+    }
+
+    @PostMapping("/{id}/eligibility/check")
+    public ApiResponse<Map<String, Object>> checkCampaignEligibility(@PathVariable UUID id) {
+        return ApiResponse.ok(flowEngine.checkCampaignEligibility(id));
+    }
+
+    @GetMapping("/{id}/restricted-recipients")
+    public ApiResponse<List<Map<String, Object>>> restrictedRecipients(@PathVariable UUID id) {
+        return ApiResponse.ok(flowEngine.restrictedRecipients(id));
+    }
+
+    @GetMapping("/{id}/export")
+    public ApiResponse<List<Map<String, Object>>> exportRecipients(@PathVariable UUID id) {
+        return ApiResponse.ok(flowEngine.exportRecipients(id));
+    }
+
     @PostMapping("/{id}/flow/simulate-reply")
     public ApiResponse<Map<String, Object>> simulateFlowReply(@PathVariable UUID id, @RequestBody Map<String, String> body) {
         return ApiResponse.ok(flowEngine.simulateReply(id, UUID.fromString(body.get("customerId")), body.get("text")));

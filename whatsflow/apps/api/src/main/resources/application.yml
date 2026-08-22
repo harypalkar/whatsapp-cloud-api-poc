@@ -51,6 +51,9 @@ whatsflow:
     issuer: whatsflow
     access-token-ttl: 15m
     refresh-token-ttl: 14d
+  marketing:
+    reevaluation-hours: 24
+    waiting-risk-policy: ATTEMPT_ONCE
   meta:
     app-id: ${META_APP_ID:}
     app-secret: ${META_APP_SECRET:}

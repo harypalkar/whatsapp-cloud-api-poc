@@ -10,8 +10,11 @@ import com.whatsflow.config.WhatsAppProperties;
 import com.whatsflow.conversation.domain.Conversation;
 import com.whatsflow.conversation.repository.ConversationRepository;
 import com.whatsflow.crm.service.CustomerTimelineService;
+import com.whatsflow.campaign.service.CampaignFlowEngine;
 import com.whatsflow.customer.domain.Customer;
+import com.whatsflow.customer.domain.MarketingEligibility;
 import com.whatsflow.customer.repository.CustomerRepository;
+import com.whatsflow.customer.service.MarketingEligibilityService;
 import com.whatsflow.demo.config.DemoProperties;
 import com.whatsflow.exception.BusinessException;
 import com.whatsflow.exception.ErrorCode;
@@ -31,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -48,13 +52,16 @@ public class DemoPromoService {
     private final MessageStatusHistoryRepository statusHistory;
     private final CustomerTimelineService timeline;
     private final WhatsAppSendReadinessService sendReadiness;
+    private final MarketingEligibilityService eligibility;
+    private final CampaignFlowEngine flowEngine;
 
     public DemoPromoService(DemoProperties demo, WhatsAppProperties whatsApp, WhatsAppProvider provider,
                             CustomerRepository customers, CampaignRepository campaigns,
                             CampaignRecipientRepository recipients, PromoCodeRepository promoCodes,
                             ConversationRepository conversations, MessageRepository messages,
                             MessageStatusHistoryRepository statusHistory, CustomerTimelineService timeline,
-                            WhatsAppSendReadinessService sendReadiness) {
+                            WhatsAppSendReadinessService sendReadiness,
+                            MarketingEligibilityService eligibility, CampaignFlowEngine flowEngine) {
         this.demo = demo;
         this.whatsApp = whatsApp;
         this.provider = provider;
@@ -67,6 +74,54 @@ public class DemoPromoService {
         this.statusHistory = statusHistory;
         this.timeline = timeline;
         this.sendReadiness = sendReadiness;
+        this.eligibility = eligibility;
+        this.flowEngine = flowEngine;
+    }
+
+    @Transactional
+    public Map<String, Object> sendCampaignToMobile(String mobileOverride, String fallbackName, boolean confirmReal) {
+        sendReadiness.assertCanDeliverToPhone(confirmReal);
+        UUID tenantId = TenantContext.requireTenantId();
+        String mobile = normalize(mobileOverride);
+        Customer customer = customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, mobile)
+                .or(() -> customers.findByTenantIdAndMobileE164AndDeletedFalse(tenantId, "+" + mobile))
+                .orElseGet(() -> createCustomer(tenantId, mobile, fallbackName));
+        if (StringUtils.hasText(fallbackName) && !StringUtils.hasText(customer.getName())) {
+            customer.setName(fallbackName);
+            customers.save(customer);
+        }
+        eligibility.check(customer.getId());
+        customer = customers.findById(customer.getId()).orElseThrow();
+        Map<String, Object> decision = eligibility.evaluate(customer);
+        if (MarketingEligibility.ACTION_SKIP.equals(decision.get("action"))) {
+            Map<String, Object> skipped = new LinkedHashMap<>(decision);
+            skipped.put("status", "SKIPPED");
+            skipped.put("senderDisplay", "Altitude Labs");
+            skipped.put("receiver", customer.getMobileE164());
+            skipped.put("customerId", customer.getId());
+            skipped.put("hint", "Relayvo skipped this send — " + Objects.toString(decision.get("skipReason"), "not eligible")
+                    + ". Meta remains the final delivery authority.");
+            return skipped;
+        }
+        Campaign campaign = campaigns.findByTenantIdAndDeletedFalse(tenantId,
+                        org.springframework.data.domain.PageRequest.of(0, 50))
+                .getContent().stream()
+                .filter(c -> demo.getCampaignName().equalsIgnoreCase(c.getName())
+                        || "Altitude Higher Level".equalsIgnoreCase(c.getName())
+                        || demo.getPromoCode().equalsIgnoreCase(c.getPromoCode()))
+                .findFirst()
+                .orElseGet(() -> createCampaign(tenantId));
+        Map<String, Object> started = flowEngine.start(
+                campaign.getId(),
+                List.of(customer.getId()),
+                "demo-send-" + customer.getId() + "-" + Instant.now().toEpochMilli(),
+                true,
+                true);
+        started.put("senderDisplay", "Altitude Labs");
+        started.put("receiver", customer.getMobileE164());
+        started.put("customerId", customer.getId());
+        started.put("target", customer.getName());
+        return started;
     }
 
     @Transactional
@@ -141,7 +196,7 @@ public class DemoPromoService {
                 stripPlus(customer.getMobileE164()),
                 demo.getTemplateName(),
                 "en",
-                List.of(demo.getPrimaryCustomerName(), demo.getPromoCode()));
+                List.of(Objects.toString(customer.getName(), demo.getPrimaryCustomerName()), demo.getPromoCode()));
 
         String wamid = extractId(meta);
         msg.setWaMessageId(wamid);
@@ -172,24 +227,29 @@ public class DemoPromoService {
         out.put("company", demo.getCompanyName());
         out.put("campaign", campaign.getName());
         out.put("promoCode", demo.getPromoCode());
-        out.put("senderDisplay", "+91 95126 18333");
+        out.put("senderDisplay", "Altitude Labs");
+        out.put("senderPhone", "+91 95126 18333");
         out.put("receiver", customer.getMobileE164());
         out.put("customerId", customer.getId());
         out.put("conversationId", conv.getId());
         out.put("messageId", msg.getId());
         out.put("metaMessageId", wamid);
         out.put("hint", realMeta
-                ? "Check Harish phone for template. DELIVERED/READ updates via Meta webhook."
+                ? "Check " + Objects.toString(customer.getName(), "the") + " phone for the Altitude Labs template. DELIVERED/READ updates via Meta webhook."
                 : "MOCK mode — nothing sent to the phone. Restart API with WHATSFLOW_WHATSAPP_PROVIDER=meta and tokens, then confirmReal=true.");
         return out;
     }
 
     private Customer createCustomer(UUID tenantId, String mobile) {
+        return createCustomer(tenantId, mobile, demo.getPrimaryCustomerName());
+    }
+
+    private Customer createCustomer(UUID tenantId, String mobile, String name) {
         Customer c = new Customer();
         c.setTenantId(tenantId);
         c.setMobileE164(mobile.startsWith("+") ? mobile : "+" + mobile);
-        c.setName(demo.getPrimaryCustomerName());
-        c.setEmail("harish@demo.whatsflow.ai");
+        c.setName(StringUtils.hasText(name) ? name : demo.getPrimaryCustomerName());
+        c.setEmail(c.getName().toLowerCase(Locale.ROOT) + "@demo.whatsflow.ai");
         c.setOptedIn(true);
         c.setAttributesJson("{\"tag\":\"DEMO\",\"city\":\"Mumbai\",\"state\":\"Maharashtra\",\"group\":\"Primary\"}");
         return customers.save(c);

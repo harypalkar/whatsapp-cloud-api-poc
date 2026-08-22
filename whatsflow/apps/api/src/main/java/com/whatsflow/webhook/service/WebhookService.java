@@ -14,6 +14,7 @@ import com.whatsflow.crm.repository.LeadRepository;
 import com.whatsflow.crm.service.CustomerTimelineService;
 import com.whatsflow.customer.domain.Customer;
 import com.whatsflow.customer.repository.CustomerRepository;
+import com.whatsflow.customer.service.MarketingEligibilityService;
 import com.whatsflow.demo.config.DemoProperties;
 import com.whatsflow.identity.repository.UserAccountRepository;
 import com.whatsflow.message.domain.Message;
@@ -57,6 +58,7 @@ public class WebhookService {
     private final WhatsAppAccountRepository accounts;
     private final UserAccountRepository users;
     private final CampaignFlowEngine flowEngine;
+    private final MarketingEligibilityService eligibility;
     private final ObjectMapper mapper;
     private final WebhookInboundProcessor inboundProcessor;
 
@@ -66,7 +68,7 @@ public class WebhookService {
                           CampaignRecipientRepository recipients, LeadRepository leads,
                           FollowUpTaskRepository tasks, CustomerTimelineService timeline,
                           WhatsAppAccountRepository accounts, UserAccountRepository users,
-                          CampaignFlowEngine flowEngine,
+                          CampaignFlowEngine flowEngine, MarketingEligibilityService eligibility,
                           ObjectMapper mapper, @Lazy WebhookInboundProcessor inboundProcessor) {
         this.props = props;
         this.demo = demo;
@@ -82,6 +84,7 @@ public class WebhookService {
         this.accounts = accounts;
         this.users = users;
         this.flowEngine = flowEngine;
+        this.eligibility = eligibility;
         this.mapper = mapper;
         this.inboundProcessor = inboundProcessor;
     }
@@ -205,12 +208,16 @@ public class WebhookService {
             if (normalized.equalsIgnoreCase(old)) {
                 return;
             }
+            Instant eventTime = metaTimestamp(st);
             m.setDeliveryStatus(normalized);
-            Instant now = Instant.now();
-            if ("DELIVERED".equals(normalized)) m.setDeliveredAt(now);
-            if ("READ".equals(normalized)) m.setReadAt(now);
+            if ("SENT".equals(normalized) && m.getSentAt() == null) m.setSentAt(eventTime);
+            if ("DELIVERED".equals(normalized)) m.setDeliveredAt(eventTime);
+            if ("READ".equals(normalized)) {
+                m.setReadAt(eventTime);
+                if (m.getDeliveredAt() == null) m.setDeliveredAt(eventTime);
+            }
             if ("FAILED".equals(normalized)) {
-                m.setFailedAt(now);
+                m.setFailedAt(eventTime);
                 if (st.has("errors")) {
                     String err = st.get("errors").toString();
                     m.setMetaErrorsJson(err.length() > 4000 ? err.substring(0, 4000) : err);
@@ -218,12 +225,23 @@ public class WebhookService {
             }
             messages.save(m);
 
-            if (m.getCustomerId() != null) {
+            if (m.getCustomerId() != null && ("DELIVERED".equals(normalized) || "READ".equals(normalized)
+                    || "FAILED".equals(normalized) || "SENT".equals(normalized))) {
                 conversations.findByTenantIdAndCustomerIdAndDeletedFalse(m.getTenantId(), m.getCustomerId())
                         .ifPresent(conv -> {
-                            conv.setLastMessageAt(Instant.now());
-                            conversations.save(conv);
+                            Instant current = conv.getLastMessageAt();
+                            Instant msgTime = m.getSentAt() != null ? m.getSentAt() : m.getCreatedDate();
+                            if (msgTime != null && (current == null || msgTime.isAfter(current))) {
+                                conv.setLastMessageAt(msgTime);
+                                conversations.save(conv);
+                            }
                         });
+            }
+
+            boolean throttle131049 = is131049(st, m.getMetaErrorsJson());
+            if ("FAILED".equals(normalized) && throttle131049 && m.getCustomerId() != null) {
+                customers.findByIdAndTenantIdAndDeletedFalse(m.getCustomerId(), m.getTenantId()).ifPresent(c ->
+                        eligibility.onMarketing131049(c, m.getCampaignId(), m.getId(), m.getMetaErrorsJson()));
             }
 
             MessageStatusHistory h = new MessageStatusHistory();
@@ -231,12 +249,19 @@ public class WebhookService {
             h.setMessageId(m.getId());
             h.setOldStatus(old);
             h.setNewStatus(normalized);
-            h.setStatusTimestamp(now);
+            h.setStatusTimestamp(eventTime);
             h.setMetaMessageId(id);
             statusHistory.save(h);
 
             recipients.findByTenantIdAndWaMessageIdAndDeletedFalse(m.getTenantId(), id).ifPresent(r -> {
-                r.setStatus(normalized);
+                if (throttle131049 && "FAILED".equals(normalized)) {
+                    r.setStatus("FAILED");
+                    r.setErrorCode("131049");
+                    r.setFailureReason("Meta Marketing restriction (131049)");
+                    r.setFailedAt(eventTime);
+                } else {
+                    r.setStatus(normalized);
+                }
                 recipients.save(r);
             });
 
@@ -297,12 +322,14 @@ public class WebhookService {
         inbound.setDirection("IN");
         inbound.setType(type);
         inbound.setBody(body);
+        Instant eventTime = metaTimestamp(m);
         inbound.setWaMessageId(wamid);
         inbound.setDeliveryStatus("RECEIVED");
+        inbound.setSentAt(eventTime);
         messages.save(inbound);
 
         conv.setLastMessagePreview(body.length() > 200 ? body.substring(0, 200) : body);
-        Instant now = Instant.now();
+        Instant now = eventTime;
         conv.setLastMessageAt(now);
         conv.setLastCustomerMessageAt(now);
         conv.setWindowExpiresAt(now.plus(24, ChronoUnit.HOURS));
@@ -321,6 +348,8 @@ public class WebhookService {
                     inbound.setCampaignId(r.getCampaignId());
                     messages.save(inbound);
                 });
+
+        eligibility.onInboundReply(customer, inbound.getCampaignId(), inbound.getId());
 
         // Interactive campaign flow takes priority over keyword promo automation
         boolean flowHandled = flowEngine.handleInboundReply(tenantId, customer, body, wamid, inbound.getId());
@@ -394,6 +423,35 @@ public class WebhookService {
         } catch (Exception ex) {
             return "{\"tag\":\"" + tag + "\"}";
         }
+    }
+
+    private static Instant metaTimestamp(JsonNode node) {
+        if (node == null) {
+            return Instant.now();
+        }
+        long ts = node.path("timestamp").asLong(0);
+        if (ts <= 0) {
+            return Instant.now();
+        }
+        if (ts > 1_000_000_000_000L) {
+            return Instant.ofEpochMilli(ts);
+        }
+        return Instant.ofEpochSecond(ts);
+    }
+
+    private static boolean is131049(JsonNode st, String errJson) {
+        if (errJson != null && errJson.contains("131049")) {
+            return true;
+        }
+        if (st == null || !st.has("errors")) {
+            return false;
+        }
+        for (JsonNode err : st.get("errors")) {
+            if (err.path("code").asInt(0) == 131049 || err.path("code").asText("").contains("131049")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Optional<Customer> resolveCustomer(UUID tenantId, String from) {

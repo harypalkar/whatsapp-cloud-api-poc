@@ -1,6 +1,8 @@
 package com.whatsflow.whatsapp.provider;
 
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.whatsflow.config.WhatsAppProperties;
 import com.whatsflow.exception.BusinessException;
 import com.whatsflow.exception.ErrorCode;
@@ -8,6 +10,8 @@ import com.whatsflow.whatsapp.spi.WhatsAppProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -21,13 +25,20 @@ public class MetaCloudProvider implements WhatsAppProvider {
 
     public record Credentials(String phoneNumberId, String accessToken) {}
 
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
     private final WhatsAppProperties props;
     private final RestClient client;
+    private final ObjectMapper mapper;
 
-    public MetaCloudProvider(WhatsAppProperties props, RestClient.Builder builder) {
+    public MetaCloudProvider(WhatsAppProperties props, RestClient.Builder builder, ObjectMapper mapper) {
         this.props = props;
+        this.mapper = mapper;
         String version = props.getApiVersion() == null ? "v23.0" : props.getApiVersion().trim();
-        this.client = builder.baseUrl(props.getGraphBaseUrl() + "/" + version + "/").build();
+        this.client = builder.clone()
+                .baseUrl(props.getGraphBaseUrl() + "/" + version + "/")
+                .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .build();
     }
 
     @Override public String id() { return "meta"; }
@@ -149,7 +160,8 @@ public class MetaCloudProvider implements WhatsAppProvider {
 
     @SuppressWarnings("unchecked")
     public Map<String, Object> getPhoneNumberDetails(Credentials creds) {
-        return get(creds, creds.phoneNumberId() + "?fields=verified_name,display_phone_number,quality_rating");
+        return get(creds, creds.phoneNumberId()
+                + "?fields=verified_name,display_phone_number,quality_rating,name_status,code_verification_status,status");
     }
 
     @SuppressWarnings("unchecked")
@@ -163,28 +175,40 @@ public class MetaCloudProvider implements WhatsAppProvider {
         return postJson(new Credentials(phoneNumberId, accessToken), phoneNumberId + "/messages", payload);
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> get(Credentials creds, String path) {
         try {
-            return client.get().uri(uriPath(path))
+            String raw = client.get().uri(uriPath(path))
                     .header("Authorization", "Bearer " + creds.accessToken())
                     .retrieve()
-                    .body(Map.class);
+                    .body(String.class);
+            return readMap(raw);
         } catch (RestClientResponseException ex) {
             throw metaError("GET " + path, ex);
         }
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> postJson(Credentials creds, String path, Map<String, Object> payload) {
         try {
-            return client.post().uri(uriPath(path))
+            String raw = client.post().uri(uriPath(path))
                     .header("Authorization", "Bearer " + creds.accessToken())
+                    .contentType(MediaType.APPLICATION_JSON)
                     .body(payload)
                     .retrieve()
-                    .body(Map.class);
+                    .body(String.class);
+            return readMap(raw);
         } catch (RestClientResponseException ex) {
             throw metaError("POST " + path, ex);
+        }
+    }
+
+    private Map<String, Object> readMap(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return mapper.readValue(raw, MAP_TYPE);
+        } catch (Exception ex) {
+            throw new BusinessException(ErrorCode.BUSINESS_RULE, "Meta API parse error: " + summarize(raw));
         }
     }
 

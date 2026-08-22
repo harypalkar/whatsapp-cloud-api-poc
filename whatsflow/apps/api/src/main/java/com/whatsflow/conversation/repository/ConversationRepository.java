@@ -12,7 +12,7 @@ public interface ConversationRepository extends JpaRepository<Conversation, UUID
     @org.springframework.data.jpa.repository.Query("""
             SELECT c FROM Conversation c
             WHERE c.tenantId = :tenantId AND c.deleted = false
-            ORDER BY COALESCE(c.lastMessageAt, c.modifiedDate, c.createdDate) DESC
+            ORDER BY COALESCE(c.lastMessageAt, c.lastCustomerMessageAt, c.modifiedDate, c.createdDate) DESC
             """)
     Page<Conversation> findByTenantIdAndDeletedFalseOrderByLastMessageAtDescModifiedDateDesc(
             @org.springframework.data.repository.query.Param("tenantId") UUID tenantId, Pageable pageable);

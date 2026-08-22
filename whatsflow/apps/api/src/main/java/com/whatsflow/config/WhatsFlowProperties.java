@@ -12,6 +12,7 @@ public class WhatsFlowProperties {
     private EncryptionProperties encryption = new EncryptionProperties();
     private CorsProperties cors = new CorsProperties();
     private MetaProperties meta = new MetaProperties();
+    private MarketingProperties marketing = new MarketingProperties();
 
     @Getter
     @Setter
@@ -31,6 +32,15 @@ public class WhatsFlowProperties {
         private String[] allowedMethods = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
         private String[] allowedHeaders = {"*"};
         private boolean allowCredentials = true;
+    }
+
+    @Getter
+    @Setter
+    public static class MarketingProperties {
+        /** Hours after 131049 before Relayvo will re-evaluate. Not a Meta delivery guarantee. */
+        private int reevaluationHours = 24;
+        /** WAITING_FOR_ENGAGEMENT: ATTEMPT_ONCE (allow one marketing send) or SKIP. */
+        private String waitingRiskPolicy = "ATTEMPT_ONCE";
     }
 
     @Getter

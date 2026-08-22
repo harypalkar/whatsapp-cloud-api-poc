@@ -3,6 +3,7 @@ package com.whatsflow.conversation.api;
 
 import com.whatsflow.common.api.ApiResponse;
 import com.whatsflow.conversation.domain.Conversation;
+import com.whatsflow.conversation.dto.ConversationListItem;
 import com.whatsflow.conversation.service.ConversationService;
 import com.whatsflow.message.domain.Message;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,7 +20,7 @@ public class ConversationController {
     private final ConversationService service;
     public ConversationController(ConversationService service) { this.service = service; }
 
-    @GetMapping public ApiResponse<Page<Conversation>> list(Pageable pageable) { return ApiResponse.ok(service.list(pageable)); }
+    @GetMapping public ApiResponse<Page<ConversationListItem>> list(Pageable pageable) { return ApiResponse.ok(service.list(pageable)); }
     @GetMapping("/{id}/messages") public ApiResponse<Page<Message>> messages(@PathVariable UUID id, Pageable pageable) {
         return ApiResponse.ok(service.timeline(id, pageable));
     }

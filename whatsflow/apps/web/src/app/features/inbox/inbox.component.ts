@@ -97,7 +97,7 @@ export class InboxComponent implements OnInit {
 
   customerName(c: any): string {
     if (!c) return 'Unknown';
-    return this.customerMap()[c.customerId]?.name || `Chat ${String(c.id || '').slice(0, 8)}`;
+    return c.customerName || this.customerMap()[c.customerId]?.name || `Chat ${String(c.id || '').slice(0, 8)}`;
   }
 
   customerMobile(c: any): string {

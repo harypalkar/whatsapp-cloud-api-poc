@@ -21,7 +21,9 @@ import com.whatsflow.conversation.domain.Conversation;
 import com.whatsflow.conversation.repository.ConversationRepository;
 import com.whatsflow.crm.service.CustomerTimelineService;
 import com.whatsflow.customer.domain.Customer;
+import com.whatsflow.customer.domain.MarketingEligibility;
 import com.whatsflow.customer.repository.CustomerRepository;
+import com.whatsflow.customer.service.MarketingEligibilityService;
 import com.whatsflow.exception.BusinessException;
 import com.whatsflow.exception.ErrorCode;
 import com.whatsflow.exception.NotFoundException;
@@ -71,6 +73,7 @@ public class CampaignFlowEngine {
     private final WhatsAppBusinessProfileService whatsAppProfile;
     private final WebhookProviderEventRepository providerEvents;
     private final ObjectMapper mapper;
+    private final MarketingEligibilityService eligibility;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -83,7 +86,8 @@ public class CampaignFlowEngine {
                               CampaignErrorRepository campaignErrors,
                               WhatsAppProvider provider, WhatsAppProperties whatsApp,
                               WhatsAppBusinessProfileService whatsAppProfile,
-                              WebhookProviderEventRepository providerEvents, ObjectMapper mapper) {
+                              WebhookProviderEventRepository providerEvents, ObjectMapper mapper,
+                              MarketingEligibilityService eligibility) {
         this.campaigns = campaigns;
         this.versions = versions;
         this.states = states;
@@ -100,6 +104,7 @@ public class CampaignFlowEngine {
         this.whatsAppProfile = whatsAppProfile;
         this.providerEvents = providerEvents;
         this.mapper = mapper;
+        this.eligibility = eligibility;
     }
 
     @Transactional
@@ -299,15 +304,36 @@ public class CampaignFlowEngine {
             Customer customer = customers.findById(customerId)
                     .filter(c -> tenantId.equals(c.getTenantId()) && !c.isDeleted())
                     .orElseThrow(() -> new NotFoundException("Customer not found: " + customerId));
-            try {
-                assertNotMarketingThrottled(tenantId, customer);
-            } catch (BusinessException ex) {
+            Map<String, Object> decision = eligibility.evaluate(customer);
+            if (MarketingEligibility.ACTION_SKIP.equals(decision.get("action"))) {
                 Map<String, Object> skipped = new LinkedHashMap<>();
-                skipped.put("status", "FAILED");
+                skipped.put("status", "SKIPPED");
                 skipped.put("customerId", customerId);
                 skipped.put("mobile", customer.getMobileE164());
                 skipped.put("name", customer.getName());
-                skipped.put("error", ex.getMessage());
+                skipped.put("marketingEligibility", decision.get("status"));
+                skipped.put("skipReason", decision.get("skipReason"));
+                skipped.put("errorCode", decision.get("errorCode"));
+                skipped.put("error", Objects.toString(decision.get("reason"),
+                        Objects.toString(decision.get("skipReason"), "skipped")));
+                skipped.put("metaDisclaimer", MarketingEligibility.META_DISCLAIMER);
+                recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(tenantId, campaignId, customerId)
+                        .ifPresentOrElse(r -> {
+                            r.setStatus("SKIPPED");
+                            r.setErrorCode(Objects.toString(decision.get("errorCode"), "SKIPPED"));
+                            r.setFailureReason(Objects.toString(skipped.get("error"), "skipped"));
+                            recipients.save(r);
+                        }, () -> {
+                            CampaignRecipient r = new CampaignRecipient();
+                            r.setTenantId(tenantId);
+                            r.setCampaignId(campaignId);
+                            r.setCustomerId(customerId);
+                            r.setPhoneNumber(customer.getMobileE164());
+                            r.setStatus("SKIPPED");
+                            r.setErrorCode(Objects.toString(decision.get("errorCode"), "SKIPPED"));
+                            r.setFailureReason(Objects.toString(skipped.get("error"), "skipped"));
+                            recipients.save(r);
+                        });
                 started.add(skipped);
                 continue;
             }
@@ -417,6 +443,9 @@ public class CampaignFlowEngine {
         UUID tenantId = TenantContext.requireTenantId();
         requireCampaign(campaignId, tenantId);
         Customer customer = upsertCustomerByMobile(tenantId, name, mobile);
+        if (!customer.isOptedIn()) {
+            throw new BusinessException(ErrorCode.BUSINESS_RULE, "Opted-out customers can never be selected for a campaign");
+        }
         CampaignRecipient recipient = recipients.findByTenantIdAndCampaignIdAndCustomerIdAndDeletedFalse(
                         tenantId, campaignId, customer.getId())
                 .orElseGet(() -> {
@@ -821,7 +850,137 @@ public class CampaignFlowEngine {
         out.put("responseRate", sent > 0 ? (double) replies / sent : 0.0);
         out.put("ctaClicks", ctaClicks);
         out.put("leads", leadCount);
+        Map<String, Long> elig = eligibilityCounts(tenantId, recips);
+        out.put("waitingForReply", all.stream().filter(s -> "WAITING_FOR_REPLY".equals(s.getState())).count());
+        out.put("eligible", elig.getOrDefault(MarketingEligibility.ELIGIBLE, 0L));
+        out.put("waitingForEngagement", elig.getOrDefault(MarketingEligibility.WAITING_FOR_ENGAGEMENT, 0L));
+        out.put("temporarilyBlocked", elig.getOrDefault(MarketingEligibility.TEMPORARILY_BLOCKED, 0L));
+        out.put("optedOut", elig.getOrDefault(MarketingEligibility.OPTED_OUT, 0L));
+        long code131049 = recips.stream().filter(r -> "131049".equals(r.getErrorCode())
+                || (r.getFailureReason() != null && r.getFailureReason().contains("131049"))).count();
+        out.put("count131049", code131049);
+        out.put("skipped", recips.stream().filter(r -> "SKIPPED".equalsIgnoreCase(r.getStatus())).count());
+        out.put("audience", recips.isEmpty() ? all.size() : recips.size());
+        long eligibleDelivered = 0, eligibleSent = 0, restrictedSent = 0, restrictedDelivered = 0;
+        for (CampaignRecipient r : recips) {
+            Customer c = customers.findByIdAndTenantIdAndDeletedFalse(r.getCustomerId(), tenantId).orElse(null);
+            String st = c == null ? "" : MarketingEligibility.normalize(c.getMarketingEligibility(), c.isOptedIn());
+            boolean deliveredOk = List.of("DELIVERED", "READ").contains(r.getStatus());
+            boolean sentOk = List.of("SENT", "DELIVERED", "READ").contains(r.getStatus());
+            if (MarketingEligibility.ELIGIBLE.equals(st)) {
+                if (sentOk) eligibleSent++;
+                if (deliveredOk) eligibleDelivered++;
+            }
+            if (MarketingEligibility.TEMPORARILY_BLOCKED.equals(st) || "131049".equals(r.getErrorCode())) {
+                restrictedSent++;
+                if (deliveredOk) restrictedDelivered++;
+            }
+        }
+        out.put("deliveryRateEligible", eligibleSent > 0 ? (double) eligibleDelivered / eligibleSent : 0.0);
+        out.put("deliveryRateRestricted", restrictedSent > 0 ? (double) restrictedDelivered / restrictedSent : 0.0);
+        out.put("replyRateEligible", eligibleSent > 0 ? (double) replies / eligibleSent : 0.0);
+        out.put("metaDisclaimer", MarketingEligibility.META_DISCLAIMER);
         return out;
+    }
+
+    private Map<String, Long> eligibilityCounts(UUID tenantId, List<CampaignRecipient> recips) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put(MarketingEligibility.ELIGIBLE, 0L);
+        counts.put(MarketingEligibility.WAITING_FOR_ENGAGEMENT, 0L);
+        counts.put(MarketingEligibility.TEMPORARILY_BLOCKED, 0L);
+        counts.put(MarketingEligibility.OPTED_OUT, 0L);
+        for (CampaignRecipient r : recips) {
+            customers.findByIdAndTenantIdAndDeletedFalse(r.getCustomerId(), tenantId).ifPresent(c -> {
+                String st = MarketingEligibility.normalize(c.getMarketingEligibility(), c.isOptedIn());
+                counts.merge(st, 1L, Long::sum);
+            });
+        }
+        return counts;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> campaignEligibility(UUID campaignId) {
+        UUID tenantId = TenantContext.requireTenantId();
+        requireCampaign(campaignId, tenantId);
+        List<CampaignRecipient> recips = recipients.findByTenantIdAndCampaignIdAndDeletedFalse(tenantId, campaignId);
+        List<Customer> audience = new ArrayList<>();
+        for (CampaignRecipient r : recips) {
+            customers.findByIdAndTenantIdAndDeletedFalse(r.getCustomerId(), tenantId).ifPresent(audience::add);
+        }
+        if (audience.isEmpty()) {
+            audience.addAll(customers.findByTenantIdAndDeletedFalse(tenantId,
+                    org.springframework.data.domain.PageRequest.of(0, 50)).getContent());
+        }
+        List<Map<String, Object>> preview = eligibility.previewAudience(audience);
+        long willSend = preview.stream().filter(p -> Boolean.TRUE.equals(p.get("willSend"))).count();
+        long willSkip = preview.size() - willSend;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("campaignId", campaignId);
+        out.put("audience", preview.size());
+        out.put("willSend", willSend);
+        out.put("willSkip", willSkip);
+        out.put("recipients", preview);
+        out.put("restricted", preview.stream()
+                .filter(p -> MarketingEligibility.TEMPORARILY_BLOCKED.equals(p.get("status")))
+                .toList());
+        out.put("metaDisclaimer", MarketingEligibility.META_DISCLAIMER);
+        return out;
+    }
+
+    @Transactional
+    public Map<String, Object> checkCampaignEligibility(UUID campaignId) {
+        UUID tenantId = TenantContext.requireTenantId();
+        requireCampaign(campaignId, tenantId);
+        for (CampaignRecipient r : recipients.findByTenantIdAndCampaignIdAndDeletedFalse(tenantId, campaignId)) {
+            customers.findByIdAndTenantIdAndDeletedFalse(r.getCustomerId(), tenantId)
+                    .ifPresent(c -> eligibility.check(c.getId()));
+        }
+        return campaignEligibility(campaignId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> restrictedRecipients(UUID campaignId) {
+        UUID tenantId = TenantContext.requireTenantId();
+        requireCampaign(campaignId, tenantId);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (CampaignRecipient r : recipients.findByTenantIdAndCampaignIdAndDeletedFalse(tenantId, campaignId)) {
+            customers.findByIdAndTenantIdAndDeletedFalse(r.getCustomerId(), tenantId).ifPresent(c -> {
+                String st = MarketingEligibility.normalize(c.getMarketingEligibility(), c.isOptedIn());
+                if (MarketingEligibility.TEMPORARILY_BLOCKED.equals(st) || "131049".equals(r.getErrorCode())) {
+                    Map<String, Object> row = eligibility.snapshot(c);
+                    row.put("campaignStatus", r.getStatus());
+                    row.put("errorCode", r.getErrorCode());
+                    out.add(row);
+                }
+            });
+        }
+        return out;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> exportRecipients(UUID campaignId) {
+        UUID tenantId = TenantContext.requireTenantId();
+        requireCampaign(campaignId, tenantId);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (CampaignRecipient r : recipients.findByTenantIdAndCampaignIdAndDeletedFalse(tenantId, campaignId)) {
+            Customer c = customers.findByIdAndTenantIdAndDeletedFalse(r.getCustomerId(), tenantId).orElse(null);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("customer", c == null ? "" : c.getName());
+            row.put("mobile", r.getPhoneNumber());
+            row.put("consent", c != null && c.isOptedIn() ? "OPTED_IN" : "OPTED_OUT");
+            row.put("marketingEligibility", c == null ? "" : MarketingEligibility.normalize(c.getMarketingEligibility(), c.isOptedIn()));
+            row.put("eligibilityReason", c == null ? "" : c.getLastRestrictedReason());
+            row.put("campaignStatus", r.getStatus());
+            row.put("messageStatus", r.getStatus());
+            row.put("sentAt", r.getSentAt());
+            row.put("deliveredAt", r.getDeliveredAt());
+            row.put("readAt", r.getReadAt());
+            row.put("repliedAt", r.getRepliedAt());
+            row.put("metaErrorCode", r.getErrorCode());
+            row.put("metaErrorMessage", r.getFailureReason());
+            rows.add(row);
+        }
+        return rows;
     }
 
     private boolean isCampaignPaused(UUID tenantId, UUID campaignId) {
@@ -1141,6 +1300,9 @@ public class CampaignFlowEngine {
         msg.setDeliveryStatus("mock".equalsIgnoreCase(provider.id()) ? "MOCK_SIMULATED" : "SENT");
         msg.setSentAt(Instant.now());
         messages.save(msg);
+        if ("template".equalsIgnoreCase(type)) {
+            eligibility.onMarketingSent(customer);
+        }
         touchConversation(conv, body, false);
         touchCampaign(tenantId, state.getCampaignId());
         return msg;
@@ -1313,10 +1475,6 @@ public class CampaignFlowEngine {
                 });
         if (StringUtils.hasText(name) && !name.equals(customer.getName())) {
             customer.setName(name);
-            customers.save(customer);
-        }
-        if (!customer.isOptedIn()) {
-            customer.setOptedIn(true);
             customers.save(customer);
         }
         return customer;
