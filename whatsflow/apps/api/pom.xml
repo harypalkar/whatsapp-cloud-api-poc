@@ -14,8 +14,8 @@
     <groupId>com.whatsflow</groupId>
     <artifactId>whatsflow-api</artifactId>
     <version>0.2.0-SNAPSHOT</version>
-    <name>whatsflow-api</name>
-    <description>WhatsFlow SaaS Platform API — modular monolith</description>
+    <name>Relevo Workspace API</name>
+    <description>Relevo Workspace API — modular monolith</description>
 
     <properties>
         <java.version>21</java.version>

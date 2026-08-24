@@ -32,6 +32,7 @@ public class CustomerOnboardingService {
     private final CustomerRepository customerRepository;
     private final WhatsAppService whatsAppService;
     private final WhatsAppProperties whatsAppProperties;
+    private final CompliantTemplateSendService compliantTemplateSendService;
 
     @Transactional
     public Map<String, Object> onboard(CustomerOnboardRequest request) {
@@ -121,11 +122,19 @@ public class CustomerOnboardingService {
                     .message(body)
                     .build());
             case "cta" -> whatsAppService.sendShopCta(mobile, body, "Shop Now", SHOP_URL);
-            default -> whatsAppService.sendPromoTemplate(SendTemplateRequest.builder()
-                    .mobile(mobile)
-                    .customerName(name)
-                    .promoCode(promo)
-                    .build());
+            default -> {
+                var result = compliantTemplateSendService.sendPromo(SendTemplateRequest.builder()
+                        .mobile(mobile)
+                        .customerName(name)
+                        .promoCode(promo)
+                        .build());
+                yield Map.of(
+                        "status", result.getStatus(),
+                        "wamid", result.getWamid() != null ? result.getWamid() : "",
+                        "metaErrorCode", result.getMetaErrorCode() != null ? result.getMetaErrorCode() : "",
+                        "customerEligibility", result.getCustomerEligibility() != null
+                                ? result.getCustomerEligibility().name() : "");
+            }
         };
     }
 
@@ -138,7 +147,7 @@ public class CustomerOnboardingService {
     }
 
     public List<Customer> listCustomers() {
-        return customerRepository.findAll();
+        return customerRepository.findByCompanyId(com.example.whatsapp.tenant.Tenants.currentCompanyId());
     }
 
     public static String buildWelcomeMessage(String name, String promo) {

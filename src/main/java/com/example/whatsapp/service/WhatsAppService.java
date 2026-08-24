@@ -40,6 +40,7 @@ public class WhatsAppService {
     private final WhatsAppCredentialResolver credentialResolver;
     private final ObjectMapper objectMapper;
     private final ConversationService conversationService;
+    private final MetaDeliveryExceptionHandler metaDeliveryExceptionHandler;
 
     public Map<String, Object> sendMessage(WhatsAppRequest request) {
         WhatsAppApiPayload payload = WhatsAppApiPayload.builder()
@@ -228,6 +229,22 @@ public class WhatsAppService {
     }
 
     public Map<String, Object> sendInteractiveButtons(String mobile, String bodyText) {
+        return sendInteractiveButtons(mobile, bodyText, List.of(
+                Map.of("id", "interested", "title", "Interested"),
+                Map.of("id", "stop", "title", "Stop")));
+    }
+
+    public Map<String, Object> sendInteractiveButtons(String mobile, String bodyText, List<Map<String, String>> buttons) {
+        List<WhatsAppApiPayload.InteractiveButton> metaButtons = buttons.stream()
+                .limit(3)
+                .map(button -> WhatsAppApiPayload.InteractiveButton.builder()
+                        .type("reply")
+                        .reply(WhatsAppApiPayload.InteractiveReply.builder()
+                                .id(button.getOrDefault("id", "btn"))
+                                .title(trimTitle(button.getOrDefault("title", "OK")))
+                                .build())
+                        .build())
+                .toList();
         WhatsAppApiPayload payload = WhatsAppApiPayload.builder()
                 .messagingProduct("whatsapp")
                 .to(mobile)
@@ -236,25 +253,15 @@ public class WhatsAppService {
                         .type("button")
                         .body(WhatsAppApiPayload.InteractiveBody.builder().text(bodyText).build())
                         .action(WhatsAppApiPayload.InteractiveAction.builder()
-                                .buttons(List.of(
-                                        WhatsAppApiPayload.InteractiveButton.builder()
-                                                .type("reply")
-                                                .reply(WhatsAppApiPayload.InteractiveReply.builder()
-                                                        .id("interested")
-                                                        .title("Interested")
-                                                        .build())
-                                                .build(),
-                                        WhatsAppApiPayload.InteractiveButton.builder()
-                                                .type("reply")
-                                                .reply(WhatsAppApiPayload.InteractiveReply.builder()
-                                                        .id("stop")
-                                                        .title("Stop")
-                                                        .build())
-                                                .build()))
+                                .buttons(metaButtons)
                                 .build())
                         .build())
                 .build();
         return exchangeAndSave(payload, mobile, bodyText, "interactive");
+    }
+
+    private static String trimTitle(String title) {
+        return title.length() <= 20 ? title : title.substring(0, 20);
     }
 
     public String buildWelcomeBody(SendMessageV1Request request) {
@@ -331,7 +338,7 @@ public class WhatsAppService {
             return response.getBody();
         } catch (HttpStatusCodeException ex) {
             log.error("WhatsApp API error: status={}, body={}", ex.getStatusCode().value(), ex.getResponseBodyAsString());
-            throw new WhatsAppApiException(ex.getResponseBodyAsString(), ex.getStatusCode().value());
+            throw metaDeliveryExceptionHandler.wrap(ex.getResponseBodyAsString(), ex.getStatusCode().value());
         }
     }
 

@@ -1,0 +1,12 @@
+{
+  "folders": [
+    {
+      "name": "Relevo Workspace",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "window.title": "Relevo Workspace${separator}${activeEditorShort}",
+    "window.titleSeparator": " — "
+  }
+}

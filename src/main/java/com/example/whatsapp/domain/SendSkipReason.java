@@ -1,0 +1,10 @@
+package com.example.whatsapp.domain;
+
+public enum SendSkipReason {
+    SKIPPED_NOT_OPTED_IN,
+    SKIPPED_TEMPORARILY_BLOCKED,
+    SKIPPED_INVALID_NUMBER,
+    SKIPPED_TEMPLATE_NOT_APPROVED,
+    SKIPPED_MARKETING_POLICY,
+    SKIPPED_OPTED_OUT
+}

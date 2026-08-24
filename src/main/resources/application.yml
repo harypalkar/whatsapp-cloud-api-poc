@@ -1,6 +1,6 @@
 spring:
   application:
-    name: whatsapp-cloud-api-poc
+    name: relevo-workspace
 
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/whatsapp_db}
@@ -52,6 +52,7 @@ whatsapp:
   # 0 = fixed template body. 2 = {{1}} name + {{2}} promo.
   template-body-param-count: ${WHATSAPP_TEMPLATE_BODY_PARAM_COUNT:2}
   display-phone-number: ${WHATSAPP_DISPLAY_PHONE:919512618333}
+  display-name: ${WHATSAPP_DISPLAY_NAME:Altitude Labs}
   api-version: ${WHATSAPP_API_VERSION:v23.0}
   auto-reply-message: ${WHATSAPP_AUTO_REPLY_MESSAGE:Thank you for contacting Altitude Labs.}
   webhook:

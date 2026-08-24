@@ -34,6 +34,24 @@ class WebhookServiceTest {
     @Mock
     private WhatsAppService whatsAppService;
 
+    @Mock
+    private com.example.whatsapp.repository.CustomerRepository customerRepository;
+
+    @Mock
+    private MarketingEligibilityService eligibilityService;
+
+    @Mock
+    private MetaDeliveryExceptionHandler metaErrors;
+
+    @Mock
+    private com.example.whatsapp.repository.MessageEventRepository messageEventRepository;
+
+    @Mock
+    private com.example.whatsapp.repository.MessageRecordRepository messageRecordRepository;
+
+    @Mock
+    private com.example.whatsapp.repository.CampaignRecipientRepository campaignRecipientRepository;
+
     @InjectMocks
     private WebhookService webhookService;
 

@@ -52,6 +52,18 @@ public class MessageRecord {
     @Column(name = "read_status", length = 50)
     private String readStatus;
 
+    @Column(name = "campaign_id")
+    private Long campaignId;
+
+    @Column(name = "template_name")
+    private String templateName;
+
+    @Column(name = "error_code", length = 32)
+    private String errorCode;
+
+    @Column(name = "error_message", columnDefinition = "TEXT")
+    private String errorMessage;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 

@@ -21,6 +21,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -47,6 +48,9 @@ class WhatsAppServiceTest {
 
     @Mock
     private ConversationService conversationService;
+
+    @Mock
+    private MetaDeliveryExceptionHandler metaDeliveryExceptionHandler;
 
     @InjectMocks
     private WhatsAppService whatsAppService;
@@ -101,6 +105,8 @@ class WhatsAppServiceTest {
                 eq(HttpMethod.POST),
                 any(HttpEntity.class),
                 eq(Map.class));
+        when(metaDeliveryExceptionHandler.wrap(anyString(), anyInt()))
+                .thenReturn(new WhatsAppApiException("{\"error\":\"invalid\"}", 400));
 
         assertThatThrownBy(() -> whatsAppService.sendMessage(request))
                 .isInstanceOf(WhatsAppApiException.class);

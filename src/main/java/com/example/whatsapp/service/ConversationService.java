@@ -1,9 +1,11 @@
 package com.example.whatsapp.service;
 
 import com.example.whatsapp.entity.Conversation;
+import com.example.whatsapp.entity.Customer;
 import com.example.whatsapp.entity.MessageDirection;
 import com.example.whatsapp.entity.MessageRecord;
 import com.example.whatsapp.repository.ConversationRepository;
+import com.example.whatsapp.repository.CustomerRepository;
 import com.example.whatsapp.repository.MessageRecordRepository;
 import com.example.whatsapp.tenant.TenantContext;
 import com.example.whatsapp.tenant.TenantFilter;
@@ -15,8 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -26,6 +31,7 @@ public class ConversationService {
 
     private final ConversationRepository conversationRepository;
     private final MessageRecordRepository messageRecordRepository;
+    private final CustomerRepository customerRepository;
 
     @Transactional
     public Conversation saveInbound(String mobile, String message, LocalDateTime createdAt) {
@@ -76,6 +82,46 @@ public class ConversationService {
     @Transactional(readOnly = true)
     public List<MessageRecord> timeline(String mobile) {
         return messageRecordRepository.findByCustomerMobileOrderByCreatedAtAsc(mobile);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MessageRecord> timelineByRef(String mobileOrCustomerId) {
+        if (mobileOrCustomerId != null && mobileOrCustomerId.matches("\\d{1,9}")) {
+            return customerRepository.findByCompanyIdAndId(currentCompanyId(), Long.parseLong(mobileOrCustomerId))
+                    .map(Customer::getMobile)
+                    .map(this::timeline)
+                    .orElseGet(List::of);
+        }
+        return timeline(mobileOrCustomerId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> inbox() {
+        List<MessageRecord> records = messageRecordRepository.findByCompanyIdOrderByCreatedAtDesc(currentCompanyId());
+        Map<String, Map<String, Object>> latest = new LinkedHashMap<>();
+        for (MessageRecord record : records) {
+            latest.computeIfAbsent(record.getCustomerMobile(), mobile -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                Customer customer = customerRepository.findByCompanyIdAndMobile(currentCompanyId(), mobile)
+                        .or(() -> customerRepository.findByMobile(mobile))
+                        .orElse(null);
+                row.put("mobile", mobile);
+                row.put("name", customer != null ? customer.getName() : mobile);
+                row.put("customerId", customer != null ? customer.getId() : null);
+                row.put("eligibility", customer != null ? customer.getMarketingEligibility() : null);
+                row.put("lastMessage", record.getBody());
+                row.put("lastDirection", record.getDirection());
+                row.put("deliveryStatus", record.getDeliveryStatus());
+                row.put("timestamp", record.getCreatedAt());
+                row.put("unread", "IN".equalsIgnoreCase(record.getDirection()) && !"read".equalsIgnoreCase(record.getReadStatus()));
+                return row;
+            });
+        }
+        return new ArrayList<>(latest.values());
+    }
+
+    public boolean inCustomerServiceWindow(LocalDateTime lastInboundAt) {
+        return lastInboundAt != null && lastInboundAt.isAfter(LocalDateTime.now(ZoneOffset.UTC).minusHours(24));
     }
 
     private Conversation save(

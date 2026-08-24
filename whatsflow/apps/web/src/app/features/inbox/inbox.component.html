@@ -62,7 +62,7 @@
               </div>
             </div>
             <p>{{ m.body }}</p>
-            <small *ngIf="!m.note">{{ (m.sentAt || m.createdDate) | date:'dd MMM, h:mm a' }} · {{ statusLabel(m.deliveryStatus) }}</small>
+            <small *ngIf="!m.note">{{ m.createdAt | date:'dd MMM, h:mm a' }} · {{ statusLabel(m.deliveryStatus) }}</small>
             <small *ngIf="m.note">Internal note · {{ agent }}</small>
           </div>
           <div class="typing" *ngIf="typing()">

@@ -24,6 +24,12 @@ public class WhatsAppProperties {
 
     private String displayPhoneNumber = "919512618333";
 
+    /**
+     * Requested WhatsApp display name. Meta Business Manager is authoritative;
+     * this field is never sent as a Graph API sender/display-name.
+     */
+    private String displayName = "Altitude Labs";
+
     /** Graph API version, e.g. v23.0 */
     private String apiVersion = "v23.0";
 

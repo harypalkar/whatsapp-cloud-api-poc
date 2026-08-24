@@ -7,3 +7,5 @@ databaseChangeLog:
       file: db/changelog/changes/003-create-core-saas-tables.sql
   - include:
       file: db/changelog/changes/004-multi-tenant-whatsapp-config.sql
+  - include:
+      file: db/changelog/changes/005-chatboxx-platform-extensions.sql

@@ -217,6 +217,223 @@
       }
     },
     {
+      "name": "Create Customer",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Company-Id", "value": "{{companyId}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"New Customer\",\n  \"mobile\": \"919811122233\",\n  \"email\": \"new@example.com\",\n  \"country\": \"IN\",\n  \"marketingOptIn\": true,\n  \"marketingOptInSource\": \"postman\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/customers"
+      }
+    },
+    {
+      "name": "Update Customer",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Company-Id", "value": "{{companyId}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Harish\",\n  \"mobile\": \"917506426501\",\n  \"marketingOptIn\": true,\n  \"marketingEligibility\": \"ELIGIBLE\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/customers/1"
+      }
+    },
+    {
+      "name": "Delete Customer",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/customers/99"
+      }
+    },
+    {
+      "name": "List Templates",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/templates"
+      }
+    },
+    {
+      "name": "Create Utility Template",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Company-Id", "value": "{{companyId}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"order_confirmation_copy\",\n  \"category\": \"UTILITY\",\n  \"language\": \"en\",\n  \"status\": \"APPROVED\",\n  \"body\": \"Hi {{1}},\\n\\nYour order {{2}} has been confirmed.\\n\\nOrder amount: ₹{{3}}.\\n\\nWe will notify you when your order is shipped.\\n\\nThank you,\\nAltitude Labs\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/templates"
+      }
+    },
+    {
+      "name": "Validate Template",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/templates/1/validate"
+      }
+    },
+    {
+      "name": "Import Excel Customers",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "file", "type": "file", "src": [] }
+          ]
+        },
+        "url": "{{baseUrl}}/api/v1/customers/import"
+      }
+    },
+    {
+      "name": "Send Campaign From Excel",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "file", "type": "file", "src": [] },
+            { "key": "templateName", "type": "text", "value": "order_confirmation" },
+            { "key": "campaignName", "type": "text", "value": "Excel list send" },
+            { "key": "sendNow", "type": "text", "value": "true" }
+          ]
+        },
+        "url": "{{baseUrl}}/api/v1/campaigns/from-excel"
+      }
+    },
+    {
+      "name": "Create Campaign",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Company-Id", "value": "{{companyId}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Order updates\",\n  \"templateName\": \"order_confirmation\",\n  \"customerIds\": []\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/campaigns"
+      }
+    },
+    {
+      "name": "Get Campaign",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/campaigns/1"
+      }
+    },
+    {
+      "name": "Preview Campaign",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/campaigns/1/preview"
+      }
+    },
+    {
+      "name": "Send Campaign",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/campaigns/1/send"
+      }
+    },
+    {
+      "name": "Cancel Campaign",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/campaigns/1/cancel"
+      }
+    },
+    {
+      "name": "Sync Meta Templates",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/templates/sync-meta"
+      }
+    },
+    {
+      "name": "Campaign Analytics",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/campaigns/1/analytics"
+      }
+    },
+    {
+      "name": "Send Utility Template",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Company-Id", "value": "{{companyId}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobile\": \"917506426501\",\n  \"templateName\": \"order_confirmation\",\n  \"bodyParameters\": [\"Harish\", \"ORD-1001\", \"2499\"]\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/send/utility"
+      }
+    },
+    {
+      "name": "Send Marketing Template",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Company-Id", "value": "{{companyId}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobile\": \"917506426501\",\n  \"templateName\": \"mountain_blood_product_intro\",\n  \"bodyParameters\": [\"Harish\"]\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/send/marketing"
+      }
+    },
+    {
+      "name": "Inbox Conversations",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/conversations"
+      }
+    },
+    {
+      "name": "Conversation by Customer",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/conversations/{{customerNumber}}"
+      }
+    },
+    {
+      "name": "Platform Analytics",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Company-Id", "value": "{{companyId}}" }],
+        "url": "{{baseUrl}}/api/v1/analytics"
+      }
+    },
+    {
       "name": "Swagger UI",
       "request": {
         "method": "GET",

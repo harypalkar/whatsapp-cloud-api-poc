@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Relevo Workspace — WhatsApp Business</title>
+  <style>
+    :root {
+      --ink:#12231c; --muted:#5b6b63; --line:#d7e0db; --bg:#eef4f0;
+      --card:#fff; --green:#1b7f4e; --yellow:#b8860b; --red:#b42318;
+      --blue:#175cd3; --purple:#6941c6; --grey:#475467;
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+    .app { display:grid; grid-template-columns:220px 1fr; min-height:100vh; }
+    aside.nav { background:#0e2a22; color:#e8f5ef; padding:1rem .75rem; }
+    aside.nav h1 { font-size:1rem; margin:.2rem .5rem .25rem; }
+    aside.nav .sub { color:#9ec9b8; font-size:.75rem; margin:0 .5rem 1rem; }
+    aside.nav button { display:block; width:100%; text-align:left; background:transparent; color:#e8f5ef; border:0; padding:.55rem .7rem; border-radius:8px; cursor:pointer; }
+    aside.nav button.active, aside.nav button:hover { background:#18483b; }
+    main { padding:1rem 1.25rem; }
+    .top { display:flex; justify-content:space-between; gap:1rem; align-items:center; margin-bottom:1rem; }
+    input, select, textarea, button.act { padding:.5rem .65rem; border:1px solid var(--line); border-radius:8px; font:inherit; }
+    .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:.75rem; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.85rem; }
+    .card strong { display:block; font-size:1.25rem; }
+    .card span, .card p { color:var(--muted); font-size:.85rem; }
+    table { width:100%; border-collapse:collapse; background:#fff; border-radius:12px; overflow:hidden; }
+    th, td { padding:.55rem .7rem; border-bottom:1px solid var(--line); text-align:left; font-size:.9rem; }
+    .pill { display:inline-block; padding:.15rem .45rem; border-radius:999px; font-size:.75rem; font-weight:600; }
+    .ok { background:#dcfae6; color:var(--green); }
+    .wait { background:#fef4c7; color:var(--yellow); }
+    .bad { background:#fee4e2; color:var(--red); }
+    .off { background:#eaecf0; color:var(--grey); }
+    .info { background:#d1e9ff; color:var(--blue); }
+    .camp { background:#ebe9fe; color:var(--purple); }
+    .row { display:flex; gap:.5rem; flex-wrap:wrap; margin:.6rem 0; align-items:center; }
+    button.act.green { background:var(--green); color:#fff; border:0; }
+    button.act.blue { background:var(--blue); color:#fff; border:0; }
+    button.act.yellow { background:var(--yellow); color:#fff; border:0; }
+    button.act.red { background:var(--red); color:#fff; border:0; }
+    button.act.purple { background:var(--purple); color:#fff; border:0; }
+    .hidden { display:none; }
+    #timeline { min-height:280px; background:linear-gradient(#f8fafc,#eef2f6); padding:1rem; border-radius:12px; }
+    .bubble { max-width:70%; margin:.4rem 0; padding:.65rem .8rem; border-radius:10px; white-space:pre-wrap; }
+    .OUT { margin-left:auto; background:#d9f3e8; }
+    .IN { margin-right:auto; background:#fff; border:1px solid var(--line); }
+    .warn { background:#fff7e6; border:1px solid #f5d565; padding:.6rem .8rem; border-radius:8px; margin:.5rem 0; }
+    label { font-size:.78rem; color:var(--muted); display:block; margin-top:.4rem; }
+    .chk { display:flex; gap:.4rem; align-items:center; font-size:.85rem; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <aside class="nav">
+    <h1>Relevo Workspace</h1>
+    <div class="sub">WhatsApp Business demo</div>
+    <button data-view="dashboard" class="active">Dashboard</button>
+    <button data-view="inbox">Inbox</button>
+    <button data-view="customers">Customers</button>
+    <button data-view="templates">Templates</button>
+    <button data-view="campaigns">Campaigns</button>
+    <button data-view="contacts">Contacts</button>
+    <button data-view="automation">Automation</button>
+    <button data-view="analytics">Analytics</button>
+    <button data-view="settings">Settings</button>
+  </aside>
+  <main>
+    <div class="top">
+      <div>
+        <strong id="title">Dashboard</strong>
+        <div style="color:#5b6b63;font-size:.85rem">Approved templates send without a customer Hi. Meta decides category and delivery.</div>
+      </div>
+      <div class="row">
+        <input id="baseUrl" value="http://localhost:8080" style="width:220px" />
+        <input id="companyId" value="1" style="width:70px" title="X-Company-Id" />
+      </div>
+    </div>
+    <section id="view-dashboard"></section>
+    <section id="view-inbox" class="hidden"></section>
+    <section id="view-customers" class="hidden"></section>
+    <section id="view-templates" class="hidden"></section>
+    <section id="view-campaigns" class="hidden"></section>
+    <section id="view-contacts" class="hidden"></section>
+    <section id="view-automation" class="hidden"></section>
+    <section id="view-analytics" class="hidden"></section>
+    <section id="view-settings" class="hidden"></section>
+  </main>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const base = () => $("baseUrl").value.replace(/\/$/, "");
+const headers = () => ({ "Content-Type": "application/json", "X-Company-Id": $("companyId").value || "1" });
+const api = (path, opts={}) => fetch(base() + path, { headers: headers(), ...opts });
+const err = (data, fallback) => (data && (data.message || data.error)) || fallback;
+const pill = (el) => {
+  const v = (el || "").toString();
+  if (["ELIGIBLE","DELIVERED","SENT","APPROVED","YES"].includes(v)) return `<span class="pill ok">${v}</span>`;
+  if (["WAITING_FOR_ENGAGEMENT","PENDING","PREVIEWED","DRAFT"].includes(v)) return `<span class="pill wait">${v}</span>`;
+  if (["TEMPORARILY_BLOCKED","FAILED","131049","REJECTED"].includes(v)) return `<span class="pill bad">${v}</span>`;
+  if (["OPTED_OUT","NO","CANCELLED"].includes(v)) return `<span class="pill off">${v}</span>`;
+  if (["MARKETING","UTILITY","AUTHENTICATION"].includes(v)) return `<span class="pill camp">${v}</span>`;
+  return `<span class="pill info">${v || "-"}</span>`;
+};
+function show(view) {
+  document.querySelectorAll("main section").forEach(s => s.classList.add("hidden"));
+  $("view-" + view).classList.remove("hidden");
+  document.querySelectorAll("aside.nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  $("title").textContent = view[0].toUpperCase() + view.slice(1);
+  loaders[view] && loaders[view]();
+}
+async function json(path, opts) {
+  const res = await api(path, opts);
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
+}
+
+async function loadDashboard() {
+  const { data: d } = await json("/api/v1/analytics");
+  $("view-dashboard").innerHTML = `
+    <div class="cards">
+      ${[["Total Customers", d.totalCustomers],["Eligible", d.marketingEligible],["Campaigns", d.campaigns],
+         ["Messages Sent", d.sent],["Delivered", d.delivered],["Read", d.read],
+         ["Replies", d.replied],["Failures", d.failed],["131049", d.code131049]].map(([l,v]) =>
+        `<div class="card"><strong>${v ?? 0}</strong><span>${l}</span></div>`).join("")}
+    </div>
+    <p class="warn">Meta 131049 is stored, the customer is marked Temporarily restricted, and the app never retries automatically.</p>
+    <div class="card">
+      <strong>Engagement</strong>
+      <span>Sent ${d.sent || 0} · Delivered ${d.delivered || 0} (${d.deliveryRate || 0}%) · Read ${d.read || 0} (${d.readRate || 0}%) · Replied ${d.replied || 0} (${d.replyRate || 0}%) · Failed ${d.failed || 0} (${d.failureRate || 0}%) · 131049 ${d.code131049 || 0} (${d.code131049Rate || 0}%)</span>
+      <div style="display:flex;align-items:flex-end;gap:8px;height:90px;margin-top:8px">
+        ${[["Sent", d.sent],["Delivered", d.delivered],["Read", d.read],["Replied", d.replied]].map(([l,v]) =>
+          `<div style="text-align:center"><div style="width:36px;background:#0e4a38;height:${Math.max(6, Math.min(80, (v||0)*8))}px"></div><small>${l}</small></div>`).join("")}
+      </div>
+    </div>`;
+}
+
+async function loadInbox() {
+  const { data: list } = await json("/api/v1/conversations");
+  $("view-inbox").innerHTML = `
+    <div class="row">
+      <input id="chatMobile" placeholder="Customer mobile" value="${(list[0] && list[0].mobile) || ""}" />
+      <select id="chatType"><option>template</option><option>text</option><option>buttons</option><option>image</option><option>document</option><option>video</option><option>audio</option><option>location</option></select>
+      <input id="chatTpl" placeholder="Approved template" value="order_confirmation" />
+      <input id="chatMedia" placeholder="Media URL (image/document/video/audio)" style="min-width:240px" />
+      <textarea id="chatMsg" rows="2" style="min-width:260px">Use an approved template outside the 24h window.</textarea>
+      <button class="act green" id="chatSend">Send</button>
+      <button class="act blue" id="chatRefresh">Refresh</button>
+    </div>
+    <p id="windowHint" class="warn hidden">Use an approved template to contact this customer.</p>
+    <div style="display:grid;grid-template-columns:300px 1fr;gap:1rem">
+      <div>${(list || []).map(c => `<div class="card" data-m="${c.mobile}">
+        <strong>${c.name || c.mobile}</strong>
+        <span>${c.mobile}</span>
+        <div>${c.lastMessage || ""}</div>
+        <div>${pill(c.deliveryStatus || "-")} ${c.unread ? pill("UNREAD") : ""} ${c.eligibility ? pill(c.eligibility) : ""}</div>
+        <small>${c.timestamp || ""}</small>
+      </div>`).join("") || "<p>No conversations yet. Send an approved template from Campaigns or Inbox.</p>"}</div>
+      <div id="timeline"></div>
+    </div>`;
+  $("chatSend").onclick = sendChat;
+  $("chatRefresh").onclick = () => refreshTimeline($("chatMobile").value);
+  document.querySelectorAll("[data-m]").forEach(el => el.onclick = () => {
+    $("chatMobile").value = el.dataset.m;
+    refreshTimeline(el.dataset.m);
+  });
+  if ($("chatMobile").value) refreshTimeline($("chatMobile").value);
+}
+
+async function refreshTimeline(mobile) {
+  const { data } = await json("/api/v1/conversations/" + encodeURIComponent(mobile));
+  $("timeline").innerHTML = (data || []).map(m =>
+    `<div class="bubble ${m.direction || "OUT"}">${m.body || ""}<div style="font-size:.72rem;color:#667">${m.direction} · ${m.deliveryStatus || ""} · ${m.messageType || ""} · ${m.createdAt || ""}</div></div>`
+  ).join("") || "No messages";
+}
+
+async function sendChat() {
+  const type = $("chatType").value;
+  const mobile = $("chatMobile").value.trim();
+  $("windowHint").classList.add("hidden");
+  const path = type === "template" ? "/api/v1/send/template" : "/api/v1/messages/send";
+  const body = type === "template"
+    ? { mobile, templateName: $("chatTpl").value, customerName: "Customer", bodyParameters: ["Customer"] }
+    : { customerNumber: mobile, type, message: $("chatMsg").value, mediaUrl: $("chatMedia").value, latitude: 19.076, longitude: 72.8777, locationName: "Altitude Labs" };
+  const { res, data } = await json(path, { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok && (data.message || "").includes("approved template")) $("windowHint").classList.remove("hidden");
+  if (!res.ok && !(data.message || "").includes("approved template")) alert(err(data, "Send failed"));
+  await refreshTimeline(mobile);
+}
+
+async function upload(path, file, extra = {}) {
+  const body = new FormData();
+  body.append("file", file);
+  Object.entries(extra).forEach(([k, v]) => body.append(k, v));
+  return fetch(base() + path, { method: "POST", headers: { "X-Company-Id": $("companyId").value || "1" }, body });
+}
+
+function customerRows(rows, filter) {
+  return rows.filter(c => !filter || filter === "ALL" || c.marketingEligibility === filter).map(c => `<tr>
+    <td>${c.name || ""}</td><td>${c.mobile}</td><td>${c.email || ""}</td><td>${c.country || ""}</td><td>${c.tags || ""}</td>
+    <td>${pill(c.marketingEligibility)}</td>
+    <td>${c.marketingOptIn ? pill("YES") : pill("NO")}</td>
+    <td>${c.lastInboundAt || "-"}</td><td>${c.lastOutboundAt || "-"}</td>
+    <td>${pill(c.lastDeliveryStatus || c.lastMarketingErrorCode || "-")}</td>
+    <td>
+      <button class="act blue" data-edit='${JSON.stringify(c)}'>Edit</button>
+      <button class="act yellow" data-opt="${c.id}" data-on="${c.marketingOptIn ? "0" : "1"}">${c.marketingOptIn ? "Opt out" : "Opt in"}</button>
+      <button class="act red" data-del="${c.id}">Delete</button>
+    </td>
+  </tr>`).join("");
+}
+
+async function loadCustomers() {
+  const { data } = await json("/api/v1/customers");
+  const rows = Array.isArray(data) ? data : (data.content || []);
+  renderCustomers(rows, "ALL");
+}
+
+function renderCustomers(rows, filter) {
+  $("view-customers").innerHTML = `
+    <div class="card">
+      <strong>Add / edit customer</strong>
+      <p>No customer Hi is required before an approved template send. Opt-in is still required for Marketing.</p>
+      <input type="hidden" id="cId" />
+      <div class="row">
+        <input id="cName" placeholder="Name" />
+        <input id="cMobile" placeholder="91XXXXXXXXXX" />
+        <input id="cEmail" placeholder="Email" />
+        <input id="cCountry" placeholder="Country" />
+        <input id="cTags" placeholder="Tags" />
+        <select id="cElig"><option>ELIGIBLE</option><option>WAITING_FOR_ENGAGEMENT</option><option>TEMPORARILY_BLOCKED</option><option>OPTED_OUT</option></select>
+        <button class="act green" id="cAdd">Add customer</button>
+        <button class="act blue" id="cUpdate">Save edit</button>
+      </div>
+    </div>
+    <div class="card">
+      <strong>Add Excel numbers to portal</strong>
+      <p>Upload .xlsx / .xls / .csv with Name + Mobile. They are added to this company immediately.</p>
+      <div class="row">
+        <input id="cExcel" type="file" accept=".xlsx,.xls,.csv" />
+        <button class="act green" id="cImport">Add Excel list</button>
+      </div>
+      <div id="cImportStatus"></div>
+    </div>
+    <div class="row">
+      <input id="cSearch" placeholder="Search name or mobile" />
+      <select id="cFilter">
+        <option value="ALL">All eligibility</option>
+        <option value="ELIGIBLE">Eligible</option>
+        <option value="WAITING_FOR_ENGAGEMENT">Waiting</option>
+        <option value="TEMPORARILY_BLOCKED">Temporarily blocked</option>
+        <option value="OPTED_OUT">Opted out</option>
+      </select>
+      <button class="act blue" id="cFind">Search</button>
+    </div>
+    <table><thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Country</th><th>Tags</th><th>Marketing</th><th>Opt-in</th><th>Last in</th><th>Last out</th><th>Last result</th><th></th></tr></thead>
+    <tbody id="cBody">${customerRows(rows, filter)}</tbody></table>`;
+  $("cFilter").value = filter;
+  $("cAdd").onclick = async () => {
+    const { res, data } = await json("/api/v1/customers", { method: "POST", body: JSON.stringify(customerPayload()) });
+    if (!res.ok) { alert(err(data, "Add failed")); return; }
+    loadCustomers();
+  };
+  $("cUpdate").onclick = async () => {
+    const id = $("cId").value;
+    if (!id) { alert("Select a customer to edit first"); return; }
+    const { res, data } = await json("/api/v1/customers/" + id, { method: "PUT", body: JSON.stringify(customerPayload()) });
+    if (!res.ok) { alert(err(data, "Update failed")); return; }
+    loadCustomers();
+  };
+  $("cFind").onclick = () => {
+    const q = $("cSearch").value.toLowerCase();
+    const f = $("cFilter").value;
+    const filtered = rows.filter(c => (!q || (c.name||"").toLowerCase().includes(q) || (c.mobile||"").includes(q)));
+    renderCustomers(filtered, f);
+  };
+  $("cFilter").onchange = () => renderCustomers(rows, $("cFilter").value);
+  $("cImport").onclick = async () => {
+    const file = $("cExcel").files[0];
+    if (!file) { alert("Choose an Excel file first"); return; }
+    const res = await upload("/api/v1/customers/import", file);
+    const data = await res.json();
+    $("cImportStatus").textContent = res.ok
+      ? `Added ${data.created || 0}, updated ${data.updated || 0}, skipped ${(data.skipped || []).length}`
+      : err(data, "Import failed");
+    if (res.ok) loadCustomers();
+  };
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    await api("/api/v1/customers/" + b.dataset.del, { method: "DELETE" });
+    loadCustomers();
+  });
+  document.querySelectorAll("[data-opt]").forEach(b => b.onclick = async () => {
+    const path = b.dataset.on === "1" ? "/opt-in" : "/opt-out";
+    await api("/api/v1/customers/" + b.dataset.opt + path, { method: "POST" });
+    loadCustomers();
+  });
+  document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => {
+    const c = JSON.parse(b.dataset.edit);
+    $("cId").value = c.id;
+    $("cName").value = c.name || "";
+    $("cMobile").value = c.mobile || "";
+    $("cEmail").value = c.email || "";
+    $("cCountry").value = c.country || "";
+    $("cTags").value = c.tags || "";
+    $("cElig").value = c.marketingEligibility || "ELIGIBLE";
+  });
+}
+function customerPayload() {
+  return {
+    name: $("cName").value, mobile: $("cMobile").value, email: $("cEmail").value,
+    country: $("cCountry").value, tags: $("cTags").value, marketingOptIn: $("cElig").value !== "OPTED_OUT",
+    marketingEligibility: $("cElig").value
+  };
+}
+
+async function loadTemplates() {
+  const { data: rows } = await json("/api/v1/templates");
+  $("view-templates").innerHTML = `
+    <p class="warn">Meta may review and reclassify templates based on message content. This screen only stores local catalog data.</p>
+    <div class="row">
+      <input id="tName" placeholder="Template name" value="order_confirmation" />
+      <select id="tCat"><option>MARKETING</option><option selected>UTILITY</option><option>AUTHENTICATION</option></select>
+      <select id="tStatus"><option>DRAFT</option><option selected>APPROVED</option><option>PENDING</option></select>
+    </div>
+    <input id="tHeader" placeholder="Header (optional image/text)" style="width:100%" />
+    <textarea id="tBody" rows="6" style="width:100%">Hi {{1}},
+
+Your order {{2}} has been confirmed.
+
+Order amount: ₹{{3}}.
+
+We will notify you when your order is shipped.
+
+Thank you,
+Altitude Labs</textarea>
+    <input id="tFooter" placeholder="Footer" style="width:100%" />
+    <input id="tVars" placeholder='Variables JSON e.g. ["name","orderId","amount"]' style="width:100%" />
+    <input id="tButtons" placeholder='Buttons JSON e.g. [{"type":"CTA_URL","text":"Check Details","url":"https://www.altitudelabs.in/"}]' style="width:100%" />
+    <p id="tGuide" class="warn"></p>
+    <div class="row">
+      <button class="act purple" id="tSave">Save template</button>
+      <button class="act yellow" id="tValidate">Validate</button>
+      <button class="act blue" id="tSync">Sync Meta status/category</button>
+    </div>
+    <table><thead><tr><th>Name</th><th>Category</th><th>Meta category</th><th>Status</th><th>Language</th></tr></thead>
+    <tbody>${(rows||[]).map(t => `<tr><td>${t.name}</td><td>${pill(t.category)}</td><td>${t.metaCategory || "-"}</td><td>${pill(t.status)}</td><td>${t.language}</td></tr>`).join("")}</tbody></table>`;
+  const guide = () => {
+    $("tGuide").textContent = $("tCat").value === "UTILITY"
+      ? "Utility templates must be transactional/non-promotional and related to a customer action."
+      : $("tCat").value === "AUTHENTICATION"
+        ? "Authentication templates are for one-time passwords and verification codes only."
+        : "Marketing templates are intended for promotions, product discovery, offers and re-engagement.";
+  };
+  $("tCat").onchange = guide; guide();
+  $("tSave").onclick = async () => {
+    const { res, data } = await json("/api/v1/templates", { method: "POST", body: JSON.stringify({
+      name: $("tName").value, category: $("tCat").value, status: $("tStatus").value, body: $("tBody").value, language: "en",
+      header: $("tHeader").value, footer: $("tFooter").value, variablesJson: $("tVars").value, buttonsJson: $("tButtons").value
+    })});
+    alert(res.ok ? "Saved locally. Meta still classifies the live template." : err(data, "Save failed"));
+    loadTemplates();
+  };
+  $("tValidate").onclick = async () => {
+    const { data } = await json("/api/v1/templates/validate?category=" + encodeURIComponent($("tCat").value), {
+      method: "POST", body: JSON.stringify($("tBody").value)
+    });
+    alert((data.guidance || data.warning || JSON.stringify(data)));
+  };
+  $("tSync").onclick = async () => {
+    const { res, data } = await json("/api/v1/templates/sync-meta", { method: "POST" });
+    alert(res.ok ? "Synced " + (data.upserted || 0) + " Meta templates" : err(data, "Sync failed"));
+    loadTemplates();
+  };
+}
+
+async function loadCampaigns() {
+  const [{ data: rows }, { data: customers }, { data: templates }] = await Promise.all([
+    json("/api/v1/campaigns"), json("/api/v1/customers"), json("/api/v1/templates")
+  ]);
+  const people = Array.isArray(customers) ? customers : (customers.content || []);
+  const tpls = (templates || []).filter(t => t.status === "APPROVED");
+  $("view-campaigns").innerHTML = `
+    <div class="card">
+      <strong>Send to Excel customer list</strong>
+      <p>Numbers are added to the portal, then the approved template is sent. No customer Hi required.</p>
+      <div class="row">
+        <input id="xlFile" type="file" accept=".xlsx,.xls,.csv" />
+        <select id="xlTpl">${tpls.map(t => `<option value="${t.name}">${t.name} (${t.category})</option>`).join("")}</select>
+        <input id="xlName" placeholder="Campaign name" value="Excel list send" />
+        <button class="act green" id="xlSend">Add Excel and Send</button>
+      </div>
+      <div id="xlStatus"></div>
+    </div>
+    <div class="card">
+      <strong>Create campaign from customer list</strong>
+      <div class="row">
+        <input id="campName" placeholder="Campaign name" value="Altitude demo send" />
+        <select id="campTpl">${tpls.map(t => `<option value="${t.name}">${t.name} (${t.category})</option>`).join("")}</select>
+        <button class="act yellow" id="campCreate">Draft campaign</button>
+      </div>
+      <div class="row">${people.map(c => `<label class="chk"><input type="checkbox" class="campPick" value="${c.id}" checked /> ${c.name} ${c.mobile} ${c.marketingEligibility}</label>`).join("") || "Add customers first"}</div>
+    </div>
+    <div id="campPreview" class="card hidden"></div>
+    <table><thead><tr><th>Name</th><th>Template</th><th>Category</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${(rows||[]).map(c => `<tr>
+      <td>${c.name}</td><td>${c.templateName || ""}</td><td>${pill(c.category)}</td><td>${pill(c.status)}</td>
+      <td>
+        <button class="act blue" data-prev="${c.id}">Preview</button>
+        <button class="act green" data-send="${c.id}">Send campaign</button>
+        <button class="act red" data-cancel="${c.id}">Cancel</button>
+      </td>
+    </tr>`).join("")}</tbody></table>`;
+  $("campCreate").onclick = async () => {
+    const customerIds = [...document.querySelectorAll(".campPick:checked")].map(x => Number(x.value));
+    const { res, data } = await json("/api/v1/campaigns", { method: "POST", body: JSON.stringify({
+      name: $("campName").value, templateName: $("campTpl").value, customerIds
+    })});
+    if (!res.ok) { alert(err(data, "Create failed")); return; }
+    loadCampaigns();
+  };
+  $("xlSend").onclick = async () => {
+    const file = $("xlFile").files[0];
+    if (!file) { alert("Choose an Excel file first"); return; }
+    const res = await upload("/api/v1/campaigns/from-excel", file, {
+      templateName: $("xlTpl").value, campaignName: $("xlName").value, sendNow: "true"
+    });
+    const data = await res.json();
+    $("xlStatus").textContent = res.ok
+      ? `Added ${data.imported || 0} numbers. Sent ${(data.send && data.send.sent) || 0}, skipped ${(data.send && data.send.skipped) || 0}, failed ${(data.send && data.send.failed) || 0}.`
+      : err(data, "Excel send failed");
+    if (res.ok) loadCampaigns();
+  };
+  document.querySelectorAll("[data-prev]").forEach(b => b.onclick = async () => {
+    const { data: p } = await json("/api/v1/campaigns/" + b.dataset.prev + "/preview", { method: "POST" });
+    $("campPreview").classList.remove("hidden");
+    $("campPreview").innerHTML = `<strong>${p.campaignName}</strong> · ${p.category}<br/>Recipients: ${p.recipientCount} · Eligible: ${p.eligible} · Opted out: ${p.optedOut} · Temporarily blocked: ${p.temporarilyBlocked}<br/>${p.canSend ? "Ready to send." : "Send disabled until the template is APPROVED and at least one recipient is eligible."}`;
+  });
+  document.querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => {
+    const { res, data } = await json("/api/v1/campaigns/" + b.dataset.cancel + "/cancel", { method: "POST" });
+    if (!res.ok) alert(err(data, "Cancel failed"));
+    loadCampaigns();
+  });
+  document.querySelectorAll("[data-send]").forEach(b => b.onclick = async () => {
+    const { res, data: p } = await json("/api/v1/campaigns/" + b.dataset.send + "/send", { method: "POST" });
+    alert(res.ok ? ("Sent " + (p.sent || 0) + " · skipped " + (p.skipped || 0) + " · failed " + (p.failed || 0)) : err(p, "Send failed"));
+    loadCampaigns();
+  });
+}
+
+async function loadContacts() {
+  const { data } = await json("/api/v1/customers");
+  const rows = Array.isArray(data) ? data : (data.content || []);
+  $("view-contacts").innerHTML = `
+    <p>Direct approved-template send to a contact. The customer does not need to message first.</p>
+    <div class="row">
+      <select id="ctSel">${rows.map(c => `<option value="${c.mobile}">${c.name} · ${c.mobile} · ${c.marketingEligibility}</option>`).join("")}</select>
+      <select id="ctTpl"><option>order_confirmation</option><option>mountain_blood_product_intro</option></select>
+      <button class="act green" id="ctSend">Send template</button>
+    </div>
+    <table><thead><tr><th>Name</th><th>Mobile</th><th>Eligibility</th><th>Opt-in</th></tr></thead>
+    <tbody>${rows.map(c => `<tr><td>${c.name}</td><td>${c.mobile}</td><td>${pill(c.marketingEligibility)}</td><td>${c.marketingOptIn ? "YES" : "NO"}</td></tr>`).join("")}</tbody></table>`;
+  $("ctSend").onclick = async () => {
+    const mobile = $("ctSel").value;
+    const templateName = $("ctTpl").value;
+    const path = templateName === "mountain_blood_product_intro" ? "/api/v1/send/marketing" : "/api/v1/send/utility";
+    const { res, data } = await json(path, { method: "POST", body: JSON.stringify({
+      mobile, templateName, customerName: "Customer", bodyParameters: templateName === "order_confirmation" ? ["Customer","ORD-1001","2499"] : ["Customer"]
+    })});
+    alert(res.ok ? (data.status + " " + (data.wamid || data.skipReason || data.metaErrorCode || "")) : err(data, "Send failed"));
+  };
+}
+
+async function loadSettings() {
+  const { data } = await json("/api/v1/settings");
+  $("view-settings").innerHTML = `
+    <div class="card">
+      <strong>${data.displayName || "Altitude Labs"}</strong>
+      <p>Requested display name only. Meta WhatsApp Manager is authoritative.</p>
+      <p>Phone number ID: ${data.phoneNumberId || "-"}</p>
+      <p>Display phone: ${data.displayPhoneNumber || "-"}</p>
+      <p>API version: ${data.apiVersion || "-"}</p>
+      <p>Token configured: ${data.tokenConfigured ? "YES" : "NO"}</p>
+      <p class="warn">${data.displayNameNote || ""}</p>
+    </div>`;
+}
+
+const loaders = {
+  dashboard: loadDashboard,
+  inbox: loadInbox,
+  customers: loadCustomers,
+  templates: loadTemplates,
+  campaigns: loadCampaigns,
+  contacts: loadContacts,
+  automation: () => {
+    $("view-automation").innerHTML = `
+      <div class="card"><strong>Opt-out</strong><p>Customer replies STOP / UNSUBSCRIBE / CANCEL → OPTED_OUT. Marketing is blocked.</p></div>
+      <div class="card"><strong>131049</strong><p>Meta healthy-ecosystem restriction. Stored, customer marked TEMPORARILY_BLOCKED, no automatic retry, not counted as delivered.</p></div>
+      <div class="card"><strong>Session window</strong><p>Free-form text/media/buttons only inside 24 hours of last inbound. Otherwise: use an approved template.</p></div>`;
+  },
+  analytics: async () => { await loadDashboard(); $("view-analytics").innerHTML = $("view-dashboard").innerHTML; },
+  settings: loadSettings
+};
+document.querySelectorAll("aside.nav button").forEach(b => b.onclick = () => show(b.dataset.view));
+show("dashboard");
+</script>
+</body>
+</html>

@@ -22,15 +22,13 @@ public class OpenApiConfig {
     public OpenAPI whatsappOpenApi() {
         return new OpenAPI()
                 .info(new Info()
-                        .title("WhatsApp Cloud API POC")
+                        .title("Relevo Workspace — WhatsApp Business")
                         .description("""
-                                REST API for WhatsApp Cloud integration.
+                                ChatBoxX-style WhatsApp Cloud API platform.
 
-                                **Endpoints**
-                                - `POST /api/send` — Send outbound WhatsApp text messages
-                                - `GET/POST /webhook/whatsapp` — Meta webhook (ngrok callback)
-                                - `GET/POST /api/v1/webhooks/meta/whatsapp` — Spec alias
-                                - `GET /health` — Plain-text health
+                                Approved templates can be sent without the customer saying Hi first.
+                                Marketing requires opt-in and eligibility. Meta 131049 is never retried.
+                                Meta remains the final authority on template category and delivery.
                                 """)
                         .version("v1.0.0")
                         .contact(new Contact()

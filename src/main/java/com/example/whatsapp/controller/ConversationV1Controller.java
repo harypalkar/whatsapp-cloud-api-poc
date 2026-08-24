@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/conversations")
@@ -21,9 +22,15 @@ public class ConversationV1Controller {
 
     private final ConversationService conversationService;
 
-    @GetMapping("/{mobile}")
-    @Operation(summary = "Conversation timeline for a customer mobile")
-    public ResponseEntity<List<MessageRecord>> timeline(@PathVariable String mobile) {
-        return ResponseEntity.ok(conversationService.timeline(mobile));
+    @GetMapping
+    @Operation(summary = "Inbox conversation list for the current company")
+    public ResponseEntity<List<Map<String, Object>>> inbox() {
+        return ResponseEntity.ok(conversationService.inbox());
+    }
+
+    @GetMapping("/{mobileOrCustomerId}")
+    @Operation(summary = "Conversation timeline by mobile or customer id")
+    public ResponseEntity<List<MessageRecord>> timeline(@PathVariable String mobileOrCustomerId) {
+        return ResponseEntity.ok(conversationService.timelineByRef(mobileOrCustomerId));
     }
 }

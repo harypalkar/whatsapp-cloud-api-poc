@@ -62,7 +62,7 @@ class MessageV1ControllerTest {
                                   "customerName":"Harish",
                                   "promoCode":"WELCOME100",
                                   "message":"Hello Harish, welcome to Altitude Labs.",
-                                  "type":"text"
+                                  "type":"template"
                                 }
                                 """))
                 .andExpect(status().isOk())
@@ -73,7 +73,7 @@ class MessageV1ControllerTest {
 
     @Test
     void sendTemplate_returnsWrappedMetaResponse() throws Exception {
-        when(whatsAppService.sendPromoTemplate(any())).thenReturn(Map.of(
+        when(whatsAppService.sendTemplateMessage(any())).thenReturn(Map.of(
                 "messaging_product", "whatsapp",
                 "messages", java.util.List.of(Map.of("id", "wamid.template"))));
 

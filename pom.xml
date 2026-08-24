@@ -12,10 +12,10 @@
     </parent>
 
     <groupId>com.example</groupId>
-    <artifactId>whatsapp-cloud-api-poc</artifactId>
+    <artifactId>relevo-workspace</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>whatsapp-cloud-api-poc</name>
-    <description>WhatsApp Cloud API Proof of Concept</description>
+    <name>Relevo Workspace</name>
+    <description>Relevo Workspace — WhatsApp Cloud API</description>
 
     <properties>
         <java.version>17</java.version>
@@ -64,6 +64,13 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- Excel (.xlsx / .xls) customer lists -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.4.0</version>
         </dependency>
 
         <!-- Test -->

@@ -11,4 +11,6 @@ public interface MessageRecordRepository extends JpaRepository<MessageRecord, Lo
     Optional<MessageRecord> findByWaMessageId(String waMessageId);
 
     List<MessageRecord> findByCustomerMobileOrderByCreatedAtAsc(String customerMobile);
+
+    List<MessageRecord> findByCompanyIdOrderByCreatedAtDesc(Long companyId);
 }
