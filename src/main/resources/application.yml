@@ -1,6 +1,6 @@
 spring:
   application:
-    name: whatsapp-cloud-api-poc
+    name: relevo-workspace
 
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/whatsapp_db}

@@ -10,7 +10,7 @@ import { AuthService } from '../../core/services/auth.service';
   styleUrl: './profile.component.scss',
 })
 export class ProfileComponent {
-  company = 'ABC Hospital';
+  company = 'Relevo Workspace';
   role = 'Workspace Admin';
 
   constructor(public auth: AuthService) {}

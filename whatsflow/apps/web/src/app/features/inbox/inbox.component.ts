@@ -128,6 +128,7 @@ export class InboxComponent implements OnInit {
       deliveryStatus: 'SENT',
       type: 'text',
       local: true,
+      createdAt: new Date().toISOString(),
     };
     this.messages.update((m) => [...m, msg]);
     this.reply = '';
@@ -152,6 +153,7 @@ export class InboxComponent implements OnInit {
       body: text,
       note: true,
       local: true,
+      createdAt: new Date().toISOString(),
     };
     this.messages.update((m) => [...m, msg]);
     this.note = '';

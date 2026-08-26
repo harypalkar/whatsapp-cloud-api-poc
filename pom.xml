@@ -12,10 +12,10 @@
     </parent>
 
     <groupId>com.example</groupId>
-    <artifactId>whatsapp-cloud-api-poc</artifactId>
+    <artifactId>relevo-workspace</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>whatsapp-cloud-api-poc</name>
-    <description>WhatsApp Cloud API Proof of Concept</description>
+    <name>Relevo Workspace</name>
+    <description>Relevo Workspace — WhatsApp Cloud API</description>
 
     <properties>
         <java.version>17</java.version>

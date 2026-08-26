@@ -1,6 +1,6 @@
 spring:
   application:
-    name: whatsflow-api
+    name: relevo-workspace
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/whatsflow}
     username: ${DATABASE_USERNAME:whatsflow}
