@@ -46,20 +46,10 @@ public class WhatsAppBusinessProfileService {
     public Map<String, Object> senderProfileCard() {
         UUID tenantId = TenantContext.requireTenantId();
         WhatsAppAccount account = requireAccount(tenantId);
-        Instant synced = account.getProfileSyncedAt();
-        boolean stale = synced == null || synced.isBefore(Instant.now().minusSeconds(300));
-        if (stale) {
-            refreshFromMeta(account, false);
-            if ("meta".equalsIgnoreCase(whatsApp.getProvider()) && StringUtils.hasText(whatsApp.getAccessToken())) {
-                try {
-                    pushDefaultAboutIfMissing(account, meta());
-                } catch (Exception ex) {
-                    log.debug("Default about push skipped: {}", ex.getMessage());
-                }
-            }
-            account.setProfileSyncedAt(Instant.now());
-        }
         ensureBrandIdentity(account);
+        if (!StringUtils.hasText(account.getProfileAbout())) {
+            account.setProfileAbout(DEFAULT_ABOUT);
+        }
         accounts.save(account);
         return toCard(account, false);
     }
